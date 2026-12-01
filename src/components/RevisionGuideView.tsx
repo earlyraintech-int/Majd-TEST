@@ -3,6 +3,7 @@ import { AlertTriangle, CheckSquare, Play, Search, Square } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
 import { GradeLevel, StrandId, StudentRecord } from '../types/assessment';
 import { computeStrandBreakdowns } from '../utils/analytics';
+import { InteractivePracticeDeck } from './InteractivePracticeDeck';
 
 interface RevisionGuideViewProps {
   gradeLevel: GradeLevel;
@@ -25,11 +26,11 @@ export function RevisionGuideView({
   onToggleChecklistItem,
   onStartPostTest,
 }: RevisionGuideViewProps) {
-  const [activeTab, setActiveTab] = useState<'notes' | 'vocabulary' | 'checklist'>('notes');
+  const [activeTab, setActiveTab] = useState<'notes' | 'practice' | 'vocabulary' | 'checklist'>('notes');
   const [searchQuery, setSearchQuery] = useState('');
 
   const gradeConfig = getGradeConfig(gradeLevel);
-  const { strands, units, vocabulary, checklist } = gradeConfig;
+  const { strands, units, vocabulary, checklist, questions } = gradeConfig;
 
   const effectiveStrandFilter: StrandId | 'all' | 'weak_only' = useMemo(() => {
     if (selectedStrandFilter === 'all' || selectedStrandFilter === 'weak_only') {
@@ -177,6 +178,15 @@ export function RevisionGuideView({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('practice')}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'practice' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Practice & Games
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('vocabulary')}
             className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               activeTab === 'vocabulary' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
@@ -197,16 +207,18 @@ export function RevisionGuideView({
 
         {/* Search & Strand Filter */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search topic or term..."
-              className="min-h-[38px] w-56 rounded-lg border border-slate-300 bg-white pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A6D] focus:outline-none"
-            />
-          </div>
+          {activeTab !== 'practice' && (
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search topic or term..."
+                className="min-h-[38px] w-56 rounded-lg border border-slate-300 bg-white pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A6D] focus:outline-none"
+              />
+            </div>
+          )}
 
           <select
             aria-label="Filter by curriculum strand"
@@ -341,7 +353,20 @@ export function RevisionGuideView({
         )
       )}
 
-      {/* Tab 2: Exam Vocabulary */}
+      {/* Tab 2: Interactive Practice & Classroom Games */}
+      {activeTab === 'practice' && (
+        <InteractivePracticeDeck
+          gradeLevel={gradeLevel}
+          gradeLabel={gradeConfig.label}
+          vocabulary={vocabulary}
+          questions={questions}
+          strands={strands}
+          effectiveStrandFilter={effectiveStrandFilter}
+          weakStrandSet={weakStrandSet}
+        />
+      )}
+
+      {/* Tab 3: Exam Vocabulary */}
       {activeTab === 'vocabulary' && (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
           <table className="w-full border-collapse text-left text-sm">
