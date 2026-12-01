@@ -1,0 +1,344 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowUpRight, Download, Search } from 'lucide-react';
+import { getGradeConfig } from '../data/grades';
+import { GradeLevel, StudentRecord } from '../types/assessment';
+import { computeCohortSummary, computeStrandBreakdowns } from '../utils/analytics';
+import { CohortAnalyticsGraphs } from './AnalyticsGraphs';
+
+interface ClassOverviewViewProps {
+  gradeLevel: GradeLevel;
+  onChangeGradeLevel: (grade: GradeLevel) => void;
+  students: StudentRecord[];
+  onInspectStudent: (studentId: string) => void;
+}
+
+export function ClassOverviewView({
+  gradeLevel,
+  onChangeGradeLevel,
+  students,
+  onInspectStudent,
+}: ClassOverviewViewProps) {
+  const [sectionFilter, setSectionFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const gradeConfig = getGradeConfig(gradeLevel);
+
+  useEffect(() => {
+    setSectionFilter('all');
+  }, [gradeLevel]);
+
+  const sections = useMemo(() => {
+    const unique = Array.from(new Set(students.map((s) => s.classSection))).sort();
+    return unique;
+  }, [students]);
+
+  const sectionStudents = useMemo(() => {
+    return students.filter((s) => {
+      if (sectionFilter !== 'all' && s.classSection !== sectionFilter) return false;
+      if (searchQuery.trim() && !s.name.toLowerCase().includes(searchQuery.trim().toLowerCase())) {
+        return false;
+      }
+      return true;
+    });
+  }, [students, sectionFilter, searchQuery]);
+
+  const cohort = useMemo(() => computeCohortSummary(sectionStudents, gradeLevel), [sectionStudents, gradeLevel]);
+
+  const handleExportCsv = () => {
+    const headers = [
+      'Student Name',
+      'Grade',
+      'Class Section',
+      'Pre-Revision %',
+      'Post-Revision %',
+      'Learning Gain %',
+      'Weakest Strand',
+    ];
+    const rows = sectionStudents.map((s) => {
+      const breakdowns = computeStrandBreakdowns(s);
+      const weakest = [...breakdowns].sort((a, b) => a.latestPercentage - b.latestPercentage)[0];
+      const pre = s.preAttempt ? `${s.preAttempt.percentage}%` : 'Pending';
+      const post = s.postAttempt ? `${s.postAttempt.percentage}%` : 'Pending';
+      const gain =
+        s.preAttempt && s.postAttempt ? `${s.postAttempt.percentage - s.preAttempt.percentage}%` : 'Pending';
+      return [
+        `"${s.name}"`,
+        `"${gradeConfig.label}"`,
+        `"${s.classSection}"`,
+        pre,
+        post,
+        gain,
+        `"${weakest && (s.preAttempt || s.postAttempt) ? weakest.strand.title : 'Not Tested'}"`,
+      ].join(',');
+    });
+
+    const csv = [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `majd_${gradeLevel}_ict_revision_analytics.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <section className="space-y-8">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6">
+        <div className="space-y-1.5">
+          <div className="text-xs font-medium text-slate-500">
+            Majd International School · {gradeConfig.label} Cohort Analytics · {gradeConfig.subject}
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+            Class Weakness Matrix & Exam Readiness
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+            {(['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6'] as GradeLevel[]).map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => onChangeGradeLevel(g)}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  gradeLevel === g ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {getGradeConfig(g).label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Find student..."
+              className="min-h-[38px] w-48 rounded-lg border border-slate-300 bg-white pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A6D] focus:outline-none"
+            />
+          </div>
+
+          <select
+            aria-label={`Filter by ${gradeConfig.label} class section`}
+            value={sectionFilter}
+            onChange={(e) => setSectionFilter(e.target.value)}
+            className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 focus:border-[#1E3A6D] focus:outline-none"
+          >
+            <option value="all">All {gradeConfig.label} Sections</option>
+            {sections.map((sec) => (
+              <option key={sec} value={sec}>
+                {sec}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export CSV</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Cohort KPIs */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="text-xs font-medium text-slate-500">Students in Cohort</div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="font-mono-tabular text-3xl font-bold text-slate-900">{cohort.totalStudents}</span>
+            <span className="font-mono-tabular text-xs text-slate-500">
+              {cohort.postCompletedCount} post-tested
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="text-xs font-medium text-slate-500">Class Avg Pre-Revision</div>
+          <div className="mt-2 font-mono-tabular text-3xl font-bold text-slate-900">
+            {cohort.avgPrePercentage !== null ? `${cohort.avgPrePercentage}%` : '—'}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="text-xs font-medium text-slate-500">Class Avg Post-Revision</div>
+          <div className="mt-2 font-mono-tabular text-3xl font-bold text-slate-900">
+            {cohort.avgPostPercentage !== null ? `${cohort.avgPostPercentage}%` : '—'}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="text-xs font-medium text-slate-500">Most Common Class Weakness</div>
+          <div className="mt-2">
+            <div className="truncate text-base font-bold text-slate-900">
+              {cohort.weakestStrand ? cohort.weakestStrand.shortTitle : '—'}
+            </div>
+            <div className="mt-0.5 font-mono-tabular text-xs text-slate-500">
+              {cohort.weakestStrand
+                ? `${cohort.weakestStrand.avgLatest}% class avg · ${cohort.weakestStrand.weakStudentCount} students < 67%`
+                : 'No data'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {(cohort.preCompletedCount > 0 || cohort.postCompletedCount > 0) && (
+        <CohortAnalyticsGraphs
+          gradeLabel={gradeConfig.label}
+          strandStats={cohort.strandStats}
+          students={sectionStudents}
+        />
+      )}
+
+      {/* Class Strand Weakness Matrix */}
+      <div className="rounded-xl border border-slate-200 bg-white p-6">
+        <div className="border-b border-slate-200 pb-4">
+          <h2 className="text-lg font-semibold text-slate-900">Curriculum Strand Weakness Distribution</h2>
+          <p className="mt-0.5 text-xs text-slate-600">
+            Shows class-wide Pre vs. Post averages and how many {gradeConfig.label} students currently score below 67%
+            on each strand.
+          </p>
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                <th className="py-2.5 pr-4">Curriculum Strand</th>
+                <th className="px-4 py-2.5">Units</th>
+                <th className="px-4 py-2.5 text-right">Avg Pre</th>
+                <th className="px-4 py-2.5 text-right">Avg Post</th>
+                <th className="px-4 py-2.5 text-right">Students &lt; 67%</th>
+                <th className="py-2.5 pl-4">Class Mastery Bar</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {cohort.strandStats.map((stat) => (
+                <tr key={stat.strandId} className="hover:bg-slate-50/70">
+                  <td className="py-3 pr-4 font-semibold text-slate-900">{stat.title}</td>
+                  <td className="px-4 py-3 font-mono-tabular text-xs text-slate-500">
+                    {stat.units.join(', ')}
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono-tabular text-slate-700">
+                    {stat.avgPre !== null ? `${stat.avgPre}%` : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono-tabular font-semibold text-slate-900">
+                    {stat.avgPost !== null ? `${stat.avgPost}%` : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-right font-mono-tabular text-slate-700">
+                    {stat.weakStudentCount}
+                  </td>
+                  <td className="w-48 py-3 pl-4">
+                    <div className="flex items-center gap-2.5">
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className={`h-full rounded-full ${
+                            stat.avgLatest >= 80
+                              ? 'bg-[#2E8B57]'
+                              : stat.avgLatest >= 60
+                              ? 'bg-amber-500'
+                              : 'bg-red-600'
+                          }`}
+                          style={{ width: `${stat.avgLatest}%` }}
+                        />
+                      </div>
+                      <span className="w-9 text-right font-mono-tabular text-xs font-semibold text-slate-700">
+                        {stat.avgLatest}%
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Individual Student Roster Table */}
+      <div className="rounded-xl border border-slate-200 bg-white p-6">
+        <div className="border-b border-slate-200 pb-4">
+          <h2 className="text-lg font-semibold text-slate-900">Student Assessment Roster</h2>
+          <p className="mt-0.5 text-xs text-slate-600">
+            Select any student to inspect their missed questions, exact topic weaknesses, and personalized revision plan.
+          </p>
+        </div>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                <th className="py-2.5 pr-4">Student Name</th>
+                <th className="px-4 py-2.5">Class</th>
+                <th className="px-4 py-2.5 text-right">Pre-Revision</th>
+                <th className="px-4 py-2.5 text-right">Post-Revision</th>
+                <th className="px-4 py-2.5 text-right">Gain</th>
+                <th className="px-4 py-2.5">Weakest Area</th>
+                <th className="py-2.5 pl-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {sectionStudents.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-sm text-slate-500">
+                    No students match the current filter.
+                  </td>
+                </tr>
+              ) : (
+                sectionStudents.map((student) => {
+                  const breakdowns = computeStrandBreakdowns(student);
+                  const weakest = [...breakdowns].sort((a, b) => a.latestPercentage - b.latestPercentage)[0];
+                  const pre = student.preAttempt?.percentage ?? null;
+                  const post = student.postAttempt?.percentage ?? null;
+                  const gain = pre !== null && post !== null ? post - pre : null;
+
+                  return (
+                    <tr key={student.id} className="hover:bg-slate-50/70">
+                      <td className="py-3 pr-4 font-semibold text-slate-900">{student.name}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{student.classSection}</td>
+                      <td className="px-4 py-3 text-right font-mono-tabular text-slate-700">
+                        {pre !== null ? `${pre}%` : 'Pending'}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono-tabular font-semibold text-slate-900">
+                        {post !== null ? `${post}%` : 'Pending'}
+                      </td>
+                      <td
+                        className={`px-4 py-3 text-right font-mono-tabular font-semibold ${
+                          gain === null ? 'text-slate-400' : gain >= 0 ? 'text-emerald-700' : 'text-red-700'
+                        }`}
+                      >
+                        {gain === null ? '—' : `${gain >= 0 ? '+' : ''}${gain}%`}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-700">
+                        {student.preAttempt || student.postAttempt
+                          ? weakest.latestPercentage < 80
+                            ? `${weakest.strand.shortTitle} (${weakest.latestPercentage}%)`
+                            : 'All Strands Mastered'
+                          : 'Not Tested'}
+                      </td>
+                      <td className="py-3 pl-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onInspectStudent(student.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-[#1E3A6D] transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                        >
+                          <span>View Report</span>
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,620 @@
+import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { useEffect, useState } from 'react';
+import { LockOpen, LogIn, LogOut } from 'lucide-react';
+import { AssessmentView } from './components/AssessmentView';
+import { ClassOverviewView } from './components/ClassOverviewView';
+import { RevisionGuideView } from './components/RevisionGuideView';
+import { WeaknessAnalyticsView } from './components/WeaknessAnalyticsView';
+import { getGradeConfig } from './data/grades';
+import { auth, googleProvider } from './firebase';
+import {
+  createStudentInFirestore,
+  isUserAdmin,
+  saveAttemptToFirestore,
+  seedSampleCohortToFirestore,
+  subscribeStudentsFromFirestore,
+  updateChecklistInFirestore,
+} from './services/firestoreService';
+import { AssessmentAttempt, AssessmentPhase, GradeLevel, StrandId, StudentRecord } from './types/assessment';
+import { getStudentGradeLevel } from './utils/analytics';
+
+type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class';
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState('');
+
+  const [students, setStudents] = useState<StudentRecord[]>([]);
+  const [checklistByStudent, setChecklistByStudent] = useState<Record<string, string[]>>({});
+  const [loadingData, setLoadingData] = useState(false);
+  const [firestoreError, setFirestoreError] = useState<Error | null>(null);
+  const [seedingSample, setSeedingSample] = useState(false);
+
+  const [activeGrade, setActiveGrade] = useState<GradeLevel>('grade1');
+  const [activeStudentId, setActiveStudentId] = useState<string>('');
+  const [activeRoute, setActiveRoute] = useState<ActiveRoute>('assessment');
+  const [assessmentPhase, setAssessmentPhase] = useState<AssessmentPhase>('pre');
+  const [revisionFilter, setRevisionFilter] = useState<StrandId | 'all' | 'weak_only'>('all');
+
+  // Student Test Station (Classroom Kiosk) State
+  const [isKioskMode, setIsKioskMode] = useState(false);
+  const [teacherPin, setTeacherPin] = useState('');
+  const [showPinSetup, setShowPinSetup] = useState(false);
+  const [pinDraft, setPinDraft] = useState('');
+  const [showUnlockPrompt, setShowUnlockPrompt] = useState(false);
+  const [unlockInput, setUnlockInput] = useState('');
+  const [unlockError, setUnlockError] = useState('');
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+      if (!currentUser) {
+        setStudents([]);
+        setChecklistByStudent({});
+        setActiveStudentId('');
+        setIsKioskMode(false);
+        setTeacherPin('');
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const adminMode = isUserAdmin(user?.email, user?.emailVerified);
+
+  useEffect(() => {
+    if (!authReady || !user) return;
+
+    setLoadingData(true);
+    const unsubscribe = subscribeStudentsFromFirestore(
+      user.uid,
+      adminMode,
+      ({ students: nextStudents, checklistByStudent: nextChecklists }) => {
+        setStudents(nextStudents);
+        setChecklistByStudent(nextChecklists);
+        setActiveStudentId((prev) => {
+          if (prev && nextStudents.some((s) => s.id === prev)) return prev;
+          return nextStudents[0]?.id ?? '';
+        });
+        setLoadingData(false);
+      },
+      (err) => {
+        setLoadingData(false);
+        setFirestoreError(err);
+      },
+    );
+
+    return unsubscribe;
+  }, [authReady, user, adminMode]);
+
+  if (firestoreError) {
+    throw firestoreError;
+  }
+
+  const handleSignIn = async () => {
+    setAuthError('');
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to sign in with Google.');
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+  };
+
+  const activeGradeConfig = getGradeConfig(activeGrade);
+  const gradeStudents = students.filter((s) => getStudentGradeLevel(s) === activeGrade);
+  const activeStudent = gradeStudents.find((s) => s.id === activeStudentId) ?? gradeStudents[0];
+  const checkedChecklistIds = activeStudent ? checklistByStudent[activeStudent.id] ?? [] : [];
+
+  const handleChangeGrade = (nextGrade: GradeLevel) => {
+    setActiveGrade(nextGrade);
+    setRevisionFilter('all');
+    const nextList = students.filter((s) => getStudentGradeLevel(s) === nextGrade);
+    setActiveStudentId(nextList[0]?.id ?? '');
+  };
+
+  const handleCreateStudent = async (
+    name: string,
+    gradeLevel: GradeLevel,
+    classSection: string,
+  ): Promise<StudentRecord> => {
+    if (!user) {
+      throw new Error('Please sign in first.');
+    }
+    const created = await createStudentInFirestore(user.uid, name, gradeLevel, classSection);
+    if (gradeLevel !== activeGrade) {
+      setActiveGrade(gradeLevel);
+    }
+    setActiveStudentId(created.id);
+    return created;
+  };
+
+  const handleCompleteAttempt = async (attempt: AssessmentAttempt) => {
+    if (!user) return;
+    const targetGrade = attempt.gradeLevel ?? activeGrade;
+    const targetStudent = students.find((s) => s.id === attempt.studentId) ?? {
+      id: attempt.studentId,
+      name: attempt.studentName,
+      gradeLevel: targetGrade,
+      classSection: attempt.classSection,
+    };
+    await saveAttemptToFirestore(user.uid, targetStudent, attempt);
+    setActiveStudentId(attempt.studentId);
+    setActiveRoute('analytics');
+  };
+
+  const handleLaunchTest = (phase: AssessmentPhase) => {
+    setAssessmentPhase(phase);
+    setActiveRoute('assessment');
+  };
+
+  const handleOpenRevisionStrand = (strandId: StrandId) => {
+    setRevisionFilter(strandId);
+    setActiveRoute('revision');
+  };
+
+  const handleToggleChecklistItem = async (id: string) => {
+    if (!activeStudent) return;
+    const current = checklistByStudent[activeStudent.id] ?? [];
+    const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+    await updateChecklistInFirestore(activeStudent.id, next);
+  };
+
+  const handleSeedSampleCohort = async () => {
+    if (!user || !adminMode || seedingSample) return;
+    setSeedingSample(true);
+    try {
+      await seedSampleCohortToFirestore(user.uid, activeGrade);
+    } finally {
+      setSeedingSample(false);
+    }
+  };
+
+  const handleActivateKiosk = () => {
+    setTeacherPin(pinDraft.trim());
+    setPinDraft('');
+    setShowPinSetup(false);
+    setIsKioskMode(true);
+    setActiveRoute('assessment');
+  };
+
+  const handleRequestTeacherUnlock = () => {
+    if (!teacherPin) {
+      setIsKioskMode(false);
+      setShowUnlockPrompt(false);
+      return;
+    }
+    setUnlockInput('');
+    setUnlockError('');
+    setShowUnlockPrompt(true);
+  };
+
+  const handleVerifyTeacherPin = () => {
+    if (unlockInput.trim() === teacherPin) {
+      setIsKioskMode(false);
+      setShowUnlockPrompt(false);
+      setUnlockInput('');
+      setUnlockError('');
+    } else {
+      setUnlockError('Incorrect teacher PIN. Please try again.');
+    }
+  };
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-6">
+        <div className="text-sm font-medium text-slate-600">Loading Majd International School Portal...</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="flex min-h-screen flex-col justify-between bg-[#F8FAFC]">
+        <header className="border-b border-slate-200 bg-white">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
+            <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+              <img
+                src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
+                alt="Majd International School"
+                referrerPolicy="no-referrer"
+                className="h-8 w-auto object-contain"
+              />
+              <span className="font-display text-base font-bold tracking-tight text-[#1E3A6D]">
+                Majd International School
+              </span>
+            </div>
+            <div className="text-xs font-medium text-slate-500">Teacher Portal · ICT & STEM</div>
+            <button
+              type="button"
+              onClick={handleSignIn}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A6D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#162C54] whitespace-nowrap shrink-0"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              <span>Teacher Sign In</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="mx-auto flex w-full max-w-xl flex-1 items-center px-4 py-12">
+          <div className="w-full rounded-xl border border-slate-200 bg-white p-8">
+            <img
+              src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
+              alt="Majd International School Logo"
+              referrerPolicy="no-referrer"
+              className="h-12 w-auto object-contain"
+            />
+            <h1 className="mt-5 font-display text-2xl font-bold tracking-tight text-slate-900 text-balance">
+              Grades 1–6 ICT & STEM Revision & Assessment Portal
+            </h1>
+            <p className="mt-2.5 text-sm leading-relaxed text-slate-600">
+              Teachers sign in with Google to open the assessment portal, let Grade 1–6 students type their names to
+              start and save tests under their names, and access all test results and weakness analytics.
+            </p>
+
+            {authError && (
+              <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+                {authError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSignIn}
+              className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#162C54]"
+            >
+              <LogIn className="h-4 w-4" />
+              <span>Teacher Sign in with Google</span>
+            </button>
+          </div>
+        </main>
+
+        <footer className="border-t border-slate-200 bg-white px-4 py-4 text-center text-xs text-slate-500">
+          Majd International School · Grades 1–6 ICT & STEM Revision Assessment
+        </footer>
+      </div>
+    );
+  }
+
+  const headerCtaPhase: AssessmentPhase = activeStudent?.preAttempt && !activeStudent?.postAttempt ? 'post' : 'pre';
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
+      {/* 3-Zone Top Bar Contract */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
+          {/* Zone 1: Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => setActiveRoute('assessment')}
+            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
+          >
+            <img
+              src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
+              alt="Majd International School"
+              referrerPolicy="no-referrer"
+              className="h-8 w-auto object-contain"
+            />
+            <span className="font-display text-base font-bold tracking-tight text-[#1E3A6D]">
+              Majd International School
+            </span>
+          </button>
+
+          {/* Zone 2: Nav Links or Student Station Label */}
+          {isKioskMode ? (
+            <div className="hidden md:block text-xs font-medium text-slate-500 whitespace-nowrap">
+              Student Test Station · {activeGradeConfig.label} ICT & STEM
+            </div>
+          ) : (
+            <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+              <button
+                type="button"
+                onClick={() => setActiveRoute('assessment')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'assessment'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Assessment
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('analytics')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'analytics'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Weakness Analytics
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('revision')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'revision'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Revision Guide
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('class')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'class'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Class Overview
+              </button>
+            </nav>
+          )}
+
+          {/* Zone 3: 1 Primary Action */}
+          <div className="shrink-0">
+            {isKioskMode ? (
+              <button
+                type="button"
+                onClick={handleRequestTeacherUnlock}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <LockOpen className="h-3.5 w-3.5" />
+                <span>Teacher Access</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleLaunchTest(headerCtaPhase)}
+                className="rounded-lg bg-[#1E3A6D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#162C54] whitespace-nowrap shrink-0"
+              >
+                {headerCtaPhase === 'post' ? 'Take Post-Test' : 'Start Pre-Test'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Mobile Nav Strip (Teacher Mode Only) */}
+        {!isKioskMode && (
+          <nav className="flex md:hidden items-center gap-4 overflow-x-auto border-t border-slate-100 px-4 py-2 text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setActiveRoute('assessment')}
+              className={`py-1 whitespace-nowrap shrink-0 ${
+                activeRoute === 'assessment' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
+              }`}
+            >
+              Assessment
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveRoute('analytics')}
+              className={`py-1 whitespace-nowrap shrink-0 ${
+                activeRoute === 'analytics' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
+              }`}
+            >
+              Weakness Analytics
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveRoute('revision')}
+              className={`py-1 whitespace-nowrap shrink-0 ${
+                activeRoute === 'revision' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
+              }`}
+            >
+              Revision Guide
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveRoute('class')}
+              className={`py-1 whitespace-nowrap shrink-0 ${
+                activeRoute === 'class' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
+              }`}
+            >
+              Class Overview
+            </button>
+          </nav>
+        )}
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+        {/* Optional Student Test Station Setup Prompt */}
+        {showPinSetup && !isKioskMode && (
+          <div className="mb-6 rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">Start Student Test Station Mode</h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Students will only see the name entry screen and their own test. Optionally set a PIN to lock Teacher
+                  Access.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  type="password"
+                  value={pinDraft}
+                  onChange={(e) => setPinDraft(e.target.value)}
+                  placeholder="Optional PIN (e.g. 1234)"
+                  maxLength={8}
+                  className="min-h-[38px] w-44 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#1E3A6D] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleActivateKiosk}
+                  className="rounded-lg bg-[#1E3A6D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#162C54] whitespace-nowrap shrink-0"
+                >
+                  Activate Station
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPinSetup(false)}
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Teacher Unlock PIN Prompt */}
+        {showUnlockPrompt && isKioskMode && (
+          <div className="mb-6 rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">Enter Teacher PIN</h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Unlock Teacher Access to inspect all saved student tests, Weakness Analytics, and Class Overview.
+                </p>
+                {unlockError && <p className="mt-1 text-xs font-medium text-red-700">{unlockError}</p>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  type="password"
+                  value={unlockInput}
+                  onChange={(e) => setUnlockInput(e.target.value)}
+                  placeholder="Teacher PIN"
+                  className="min-h-[38px] w-40 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-900 focus:border-[#1E3A6D] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleVerifyTeacherPin}
+                  className="rounded-lg bg-[#1E3A6D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#162C54] whitespace-nowrap shrink-0"
+                >
+                  Unlock
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowUnlockPrompt(false)}
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {loadingData && students.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-600">
+            Syncing {activeGradeConfig.label} records from Firestore...
+          </div>
+        ) : (
+          <>
+            {!isKioskMode && adminMode && gradeStudents.length === 0 && activeGradeConfig.sampleStudents.length > 0 && (
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4">
+                <div className="text-xs text-slate-600">
+                  <strong className="text-slate-900">{activeGradeConfig.label} Database Ready:</strong> Have students
+                  type their name below to start and save tests, or load the {activeGradeConfig.sampleStudents.length}{' '}
+                  sample {activeGradeConfig.label} records.
+                </div>
+                <button
+                  type="button"
+                  disabled={seedingSample}
+                  onClick={handleSeedSampleCohort}
+                  className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {seedingSample ? 'Loading Sample Class...' : `Load Sample ${activeGradeConfig.label} Class`}
+                </button>
+              </div>
+            )}
+
+            {activeRoute === 'assessment' && (
+              <AssessmentView
+                gradeLevel={activeGrade}
+                onChangeGradeLevel={handleChangeGrade}
+                students={gradeStudents}
+                activeStudentId={activeStudent?.id ?? ''}
+                onSelectStudent={setActiveStudentId}
+                onCreateStudent={handleCreateStudent}
+                onCompleteAttempt={handleCompleteAttempt}
+                initialPhase={assessmentPhase}
+                isKioskMode={isKioskMode}
+                onEnterKioskMode={() => setShowPinSetup(true)}
+              />
+            )}
+
+            {activeRoute === 'analytics' && (
+              <WeaknessAnalyticsView
+                gradeLevel={activeGrade}
+                onChangeGradeLevel={handleChangeGrade}
+                students={gradeStudents}
+                activeStudentId={activeStudent?.id ?? ''}
+                onSelectStudent={setActiveStudentId}
+                onLaunchTest={handleLaunchTest}
+                onOpenRevisionStrand={handleOpenRevisionStrand}
+                isKioskMode={isKioskMode}
+                onNextStudent={() => setActiveRoute('assessment')}
+              />
+            )}
+
+            {!isKioskMode && activeRoute === 'revision' && (
+              <RevisionGuideView
+                gradeLevel={activeGrade}
+                onChangeGradeLevel={handleChangeGrade}
+                activeStudent={activeStudent}
+                selectedStrandFilter={revisionFilter}
+                onChangeStrandFilter={setRevisionFilter}
+                checkedChecklistIds={checkedChecklistIds}
+                onToggleChecklistItem={handleToggleChecklistItem}
+                onStartPostTest={() => handleLaunchTest('post')}
+              />
+            )}
+
+            {!isKioskMode && activeRoute === 'class' && (
+              <ClassOverviewView
+                gradeLevel={activeGrade}
+                onChangeGradeLevel={handleChangeGrade}
+                students={gradeStudents}
+                onInspectStudent={(studentId) => {
+                  setActiveStudentId(studentId);
+                  setActiveRoute('analytics');
+                }}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Quiet Footer */}
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-slate-500 sm:px-6">
+          <span>
+            Majd International School · {activeGradeConfig.label} ICT & STEM · Teacher session:{' '}
+            <strong className="text-slate-700">{user.displayName?.trim() || 'Teacher'}</strong>
+          </span>
+          {!isKioskMode && (
+            <div className="flex items-center gap-4">
+              {adminMode && activeGradeConfig.sampleStudents.length > 0 && (
+                <button
+                  type="button"
+                  disabled={seedingSample}
+                  onClick={handleSeedSampleCohort}
+                  className="text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline disabled:opacity-50"
+                >
+                  {seedingSample ? 'Syncing Sample Class...' : `Seed Sample ${activeGradeConfig.label} Class`}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center gap-1.5 font-medium text-slate-600 hover:text-slate-900"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </footer>
+    </div>
+  );
+}

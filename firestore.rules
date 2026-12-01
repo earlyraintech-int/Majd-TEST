@@ -1,0 +1,237 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -----------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'adomaaesther00@gmail.com'
+      );
+    }
+
+    // -----------------------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // -----------------------------------------------------------------------
+    function isValidStudent(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'name',
+          'classSection',
+          'checklistIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'name',
+          'gradeLevel',
+          'classSection',
+          'checklistIds',
+          'preScore',
+          'preTotal',
+          'prePercentage',
+          'preDurationSeconds',
+          'preCompletedAt',
+          'postScore',
+          'postTotal',
+          'postPercentage',
+          'postDurationSeconds',
+          'postCompletedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && (!('gradeLevel' in data) || (data.gradeLevel is string && data.gradeLevel.size() == 6 && data.gradeLevel in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']))
+        && data.classSection is string
+        && data.classSection.size() == 8
+        && data.classSection in ['Grade 1A', 'Grade 1B', 'Grade 1C', 'Grade 2A', 'Grade 2B', 'Grade 2C', 'Grade 3A', 'Grade 3B', 'Grade 3C', 'Grade 4A', 'Grade 4B', 'Grade 4C', 'Grade 5A', 'Grade 5B', 'Grade 5C', 'Grade 6A', 'Grade 6B', 'Grade 6C']
+        && data.checklistIds is list
+        && data.checklistIds.size() <= 45
+        && (
+          data.checklistIds.size() == 0 ||
+          (data.checklistIds[0] is string && data.checklistIds[0].size() >= 1 && data.checklistIds[0].size() <= 24)
+        )
+        && (!('preScore' in data) || (data.preScore is int && data.preScore >= 0 && data.preScore <= 18))
+        && (!('preTotal' in data) || (data.preTotal is int && data.preTotal == 18))
+        && (!('prePercentage' in data) || (data.prePercentage is int && data.prePercentage >= 0 && data.prePercentage <= 100))
+        && (!('preDurationSeconds' in data) || (data.preDurationSeconds is int && data.preDurationSeconds >= 1 && data.preDurationSeconds <= 14400))
+        && (!('preCompletedAt' in data) || (data.preCompletedAt is string && data.preCompletedAt.size() >= 10 && data.preCompletedAt.size() <= 40))
+        && (!('postScore' in data) || (data.postScore is int && data.postScore >= 0 && data.postScore <= 18))
+        && (!('postTotal' in data) || (data.postTotal is int && data.postTotal == 18))
+        && (!('postPercentage' in data) || (data.postPercentage is int && data.postPercentage >= 0 && data.postPercentage <= 100))
+        && (!('postDurationSeconds' in data) || (data.postDurationSeconds is int && data.postDurationSeconds >= 1 && data.postDurationSeconds <= 14400))
+        && (!('postCompletedAt' in data) || (data.postCompletedAt is string && data.postCompletedAt.size() >= 10 && data.postCompletedAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttempt(data, studentId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'studentId',
+          'phase',
+          'score',
+          'totalQuestions',
+          'percentage',
+          'durationSeconds',
+          'completedAt',
+          'answersMap',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'studentId',
+          'gradeLevel',
+          'phase',
+          'score',
+          'totalQuestions',
+          'percentage',
+          'durationSeconds',
+          'completedAt',
+          'answersMap',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.studentId is string && data.studentId == studentId
+        && (!('gradeLevel' in data) || (data.gradeLevel is string && data.gradeLevel.size() == 6 && data.gradeLevel in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']))
+        && data.phase is string && data.phase in ['pre', 'post']
+        && data.score is int && data.score >= 0 && data.score <= 18
+        && data.totalQuestions is int && data.totalQuestions == 18
+        && data.percentage is int && data.percentage >= 0 && data.percentage <= 100
+        && data.durationSeconds is int && data.durationSeconds >= 1 && data.durationSeconds <= 14400
+        && data.completedAt is string && data.completedAt.size() >= 10 && data.completedAt.size() <= 40
+        && data.answersMap is map && data.answersMap.size() == 18
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -----------------------------------------------------------------------
+    // Collection Rules
+    // -----------------------------------------------------------------------
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerifiedUser() && (request.auth.uid == adminId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId)
+        && isVerifiedUser()
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
+
+      allow create: if isValidId(studentId)
+        && isVerifiedUser()
+        && isValidStudent(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(studentId)
+        && isVerifiedUser()
+        && isValidStudent(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid && (
+              // Action: Toggle Checklist
+              incoming().diff(existing()).affectedKeys().hasOnly(['checklistIds', 'updatedAt']) ||
+              // Action: Record Pre-Revision Summary
+              incoming().diff(existing()).affectedKeys().hasOnly(['preScore', 'preTotal', 'prePercentage', 'preDurationSeconds', 'preCompletedAt', 'updatedAt']) ||
+              // Action: Record Post-Revision Summary
+              incoming().diff(existing()).affectedKeys().hasOnly(['postScore', 'postTotal', 'postPercentage', 'postDurationSeconds', 'postCompletedAt', 'updatedAt']) ||
+              // Action: Update Student Profile Details
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'classSection', 'gradeLevel', 'updatedAt'])
+            )
+          )
+        );
+
+      allow delete: if isValidId(studentId) && isAdmin();
+
+      match /attempts/{attemptId} {
+        allow get: if isValidId(studentId)
+          && isValidId(attemptId)
+          && isVerifiedUser()
+          && (isAdmin() || existing().ownerUid == request.auth.uid);
+
+        allow list: if isVerifiedUser()
+          && (isAdmin() || existing().ownerUid == request.auth.uid);
+
+        allow create: if isValidId(studentId)
+          && isValidId(attemptId)
+          && isVerifiedUser()
+          && isValidAttempt(incoming(), studentId)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/students/$(studentId))
+          && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/students/$(studentId)).data.ownerUid == request.auth.uid
+          );
+
+        allow update: if isValidId(studentId)
+          && isValidId(attemptId)
+          && isVerifiedUser()
+          && isValidAttempt(incoming(), studentId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().studentId == existing().studentId
+          && incoming().phase == existing().phase
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/students/$(studentId)).data.ownerUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'score',
+                'totalQuestions',
+                'percentage',
+                'durationSeconds',
+                'completedAt',
+                'answersMap',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(studentId) && isValidId(attemptId) && isAdmin();
+      }
+    }
+  }
+}

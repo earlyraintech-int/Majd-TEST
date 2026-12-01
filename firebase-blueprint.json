@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Grade 1–6 student profile with pre-revision and post-revision summary scores and checklist progress.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the teacher or student who owns this record."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Student full name."
+        },
+        "gradeLevel": {
+          "type": "string",
+          "enum": ["grade1", "grade2", "grade3", "grade4", "grade5", "grade6"],
+          "minLength": 6,
+          "maxLength": 6,
+          "description": "Grade level identifier (grade1 through grade6)."
+        },
+        "classSection": {
+          "type": "string",
+          "enum": ["Grade 1A", "Grade 1B", "Grade 1C", "Grade 2A", "Grade 2B", "Grade 2C", "Grade 3A", "Grade 3B", "Grade 3C", "Grade 4A", "Grade 4B", "Grade 4C", "Grade 5A", "Grade 5B", "Grade 5C", "Grade 6A", "Grade 6B", "Grade 6C"],
+          "minLength": 8,
+          "maxLength": 8,
+          "description": "Class section at Majd International School."
+        },
+        "checklistIds": {
+          "type": "array",
+          "description": "Completed revision checklist item IDs (bounded to max 45 items)."
+        },
+        "preScore": {
+          "type": "integer",
+          "description": "Number of correct answers in the Pre-Revision test (0 to 18)."
+        },
+        "preTotal": {
+          "type": "integer",
+          "description": "Total questions in the Pre-Revision test (18)."
+        },
+        "prePercentage": {
+          "type": "integer",
+          "description": "Pre-Revision percentage score (0 to 100)."
+        },
+        "preDurationSeconds": {
+          "type": "integer",
+          "description": "Duration in seconds for the Pre-Revision test."
+        },
+        "preCompletedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "ISO timestamp when Pre-Revision test was completed."
+        },
+        "postScore": {
+          "type": "integer",
+          "description": "Number of correct answers in the Post-Revision test (0 to 18)."
+        },
+        "postTotal": {
+          "type": "integer",
+          "description": "Total questions in the Post-Revision test (18)."
+        },
+        "postPercentage": {
+          "type": "integer",
+          "description": "Post-Revision percentage score (0 to 100)."
+        },
+        "postDurationSeconds": {
+          "type": "integer",
+          "description": "Duration in seconds for the Post-Revision test."
+        },
+        "postCompletedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "ISO timestamp when Post-Revision test was completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when student record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when student record was last updated."
+        }
+      },
+      "required": ["ownerUid", "name", "classSection", "checklistIds", "createdAt", "updatedAt"]
+    },
+    "AssessmentAttemptDoc": {
+      "title": "AssessmentAttemptDoc",
+      "description": "Detailed pre-revision or post-revision test attempt with per-question answers stored under a student profile.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the record owner."
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent student document ID."
+        },
+        "gradeLevel": {
+          "type": "string",
+          "enum": ["grade1", "grade2", "grade3", "grade4", "grade5", "grade6"],
+          "minLength": 6,
+          "maxLength": 6,
+          "description": "Grade level identifier."
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["pre", "post"],
+          "minLength": 3,
+          "maxLength": 4,
+          "description": "Assessment phase: pre or post revision."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Total correct answers (0 to 18)."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total questions in the test (18)."
+        },
+        "percentage": {
+          "type": "integer",
+          "description": "Percentage score (0 to 100)."
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Duration in seconds taken to complete the test."
+        },
+        "completedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "ISO timestamp of completion."
+        },
+        "answersMap": {
+          "type": "object",
+          "description": "Map of questionId to selected option index (-1 to 3)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when attempt was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when attempt was updated."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "studentId",
+        "phase",
+        "score",
+        "totalQuestions",
+        "percentage",
+        "durationSeconds",
+        "completedAt",
+        "answersMap",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRoleDoc": {
+      "title": "AdminRoleDoc",
+      "description": "Teacher or coordinator admin marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["teacher", "coordinator"],
+          "minLength": 7,
+          "maxLength": 11,
+          "description": "Admin role label."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin record was created."
+        }
+      },
+      "required": ["role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Grade 1–6 student profiles and summary assessment scores."
+    },
+    "/students/{studentId}/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/AssessmentAttemptDoc" },
+      "description": "Individual Pre-Revision and Post-Revision attempt records owned by the parent student."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRoleDoc" },
+      "description": "Trusted teacher/admin registry for cohort analytics access."
+    }
+  }
+}
