@@ -25,7 +25,6 @@ import {
   GRADE4_VOCABULARY,
 } from './grade4Curriculum';
 import { GRADE4_QUESTIONS } from './grade4Questions';
-import { INITIAL_GRADE4_STUDENTS } from './grade4SampleStudents';
 import {
   GRADE5_CHECKLIST,
   GRADE5_REVISION_UNITS,
@@ -65,6 +64,13 @@ export interface GradeConfig {
   questions: Question[];
   sampleStudents: StudentRecord[];
 }
+
+const grade4SampleModules = import.meta.glob<{ INITIAL_GRADE4_STUDENTS?: StudentRecord[] }>(
+  './grade4SampleStudents.ts',
+  { eager: true },
+);
+const INITIAL_GRADE4_STUDENTS: StudentRecord[] =
+  grade4SampleModules['./grade4SampleStudents.ts']?.INITIAL_GRADE4_STUDENTS ?? [];
 
 export const GRADE_CONFIGS: Record<GradeLevel, GradeConfig> = {
   grade1: {
