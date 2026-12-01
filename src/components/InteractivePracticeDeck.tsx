@@ -1,20 +1,27 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Eye,
+  EyeOff,
   Flame,
+  Image as ImageIcon,
   Layers,
+  LayoutGrid,
   Puzzle,
   RotateCcw,
   Shuffle,
   Sparkles,
+  Square,
   Trophy,
+  Volume2,
+  VolumeX,
   XCircle,
 } from 'lucide-react';
 import { GRADE_SORTER_CHALLENGES, SorterChallenge } from '../data/practiceChallenges';
 import { GradeLevel, Question, StrandId, StrandInfo, VocabularyTerm } from '../types/assessment';
+import { FlashcardIllustration } from './FlashcardIllustration';
 import { QuestionVisualCard } from './QuestionVisualCard';
 
 type PracticeMode = 'flashcards' | 'match' | 'sorter' | 'challenge';
@@ -85,16 +92,144 @@ export function InteractivePracticeDeck({
   const [cardIdx, setCardIdx] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [masteredTerms, setMasteredTerms] = useState<string[]>([]);
+  const [flashcardView, setFlashcardView] = useState<'single' | 'grid'>('single');
+  const [pictureQuiz, setPictureQuiz] = useState(false);
+  const [gridFlippedTerms, setGridFlippedTerms] = useState<Record<string, boolean>>({});
+
+  // Browser Web Speech API Voice Reader State
+  const speechSupported =
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    typeof SpeechSynthesisUtterance !== 'undefined';
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [autoRead, setAutoRead] = useState(false);
+  const [speechRate, setSpeechRate] = useState<'0.8' | '1.0'>('1.0');
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
+  const speechSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!speechSupported) return;
+    const synth = window.speechSynthesis;
+
+    const loadVoices = () => {
+      const allVoices = synth.getVoices();
+      const englishVoices = allVoices.filter((v) => v.lang.toLowerCase().startsWith('en'));
+      const usableVoices = englishVoices.length > 0 ? englishVoices : allVoices;
+      setAvailableVoices(usableVoices);
+      setSelectedVoiceURI((prev) => {
+        if (prev && usableVoices.some((v) => v.voiceURI === prev)) return prev;
+        const preferred =
+          usableVoices.find((v) => v.default) ||
+          usableVoices.find((v) => v.lang.toLowerCase().includes('en-gb') || v.lang.toLowerCase().includes('en-us')) ||
+          usableVoices[0];
+        return preferred?.voiceURI ?? '';
+      });
+    };
+
+    loadVoices();
+    synth.addEventListener?.('voiceschanged', loadVoices);
+    return () => {
+      synth.removeEventListener?.('voiceschanged', loadVoices);
+      synth.cancel();
+    };
+  }, [speechSupported]);
+
+  const stopSpeaking = useCallback(() => {
+    speechSeqRef.current += 1;
+    if (speechSupported) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeaking(false);
+  }, [speechSupported]);
+
+  const speakText = useCallback(
+    (text: string) => {
+      if (!speechSupported || !text.trim()) return;
+      const synth = window.speechSynthesis;
+      speechSeqRef.current += 1;
+      const currentSeq = speechSeqRef.current;
+
+      synth.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      const chosenVoice = availableVoices.find((v) => v.voiceURI === selectedVoiceURI);
+      if (chosenVoice) {
+        utterance.voice = chosenVoice;
+        utterance.lang = chosenVoice.lang;
+      } else {
+        utterance.lang = 'en-US';
+      }
+      utterance.rate = Number(speechRate);
+      utterance.pitch = 1.0;
+
+      utterance.onstart = () => {
+        if (speechSeqRef.current === currentSeq) {
+          setIsSpeaking(true);
+        }
+      };
+      utterance.onend = () => {
+        if (speechSeqRef.current === currentSeq) {
+          setIsSpeaking(false);
+        }
+      };
+      utterance.onerror = () => {
+        if (speechSeqRef.current === currentSeq) {
+          setIsSpeaking(false);
+        }
+      };
+
+      synth.speak(utterance);
+    },
+    [availableVoices, selectedVoiceURI, speechRate, speechSupported],
+  );
 
   useEffect(() => {
     setCardQueue(activeVocabulary);
     setCardIdx(0);
     setIsFlipped(false);
     setMasteredTerms([]);
-  }, [activeVocabulary, gradeLevel]);
+    setGridFlippedTerms({});
+    stopSpeaking();
+  }, [activeVocabulary, gradeLevel, stopSpeaking]);
+
+  useEffect(() => {
+    if (mode !== 'flashcards') {
+      stopSpeaking();
+    }
+  }, [mode, stopSpeaking]);
 
   const currentCard = cardQueue[cardIdx];
   const currentCardStrand = strands.find((s) => s.id === currentCard?.strandId);
+
+  const activeCardSpeechText = currentCard
+    ? isFlipped
+      ? `${currentCard.term}. ${currentCard.meaning}`
+      : pictureQuiz
+        ? 'What ICT or STEM term does this picture show?'
+        : currentCard.term
+    : '';
+
+  useEffect(() => {
+    if (!speechSupported || mode !== 'flashcards' || !currentCard) return;
+    if (autoRead) {
+      speakText(activeCardSpeechText);
+      return () => {
+        speechSeqRef.current += 1;
+        window.speechSynthesis.cancel();
+        setIsSpeaking(false);
+      };
+    }
+    stopSpeaking();
+    return undefined;
+  }, [autoRead, mode, currentCard, activeCardSpeechText, speechSupported, speakText, stopSpeaking]);
+
+  const handleToggleSpeak = () => {
+    if (isSpeaking) {
+      stopSpeaking();
+    } else if (activeCardSpeechText) {
+      speakText(activeCardSpeechText);
+    }
+  };
 
   const handleMarkCardGotIt = () => {
     if (!currentCard) return;
@@ -121,6 +256,7 @@ export function InteractivePracticeDeck({
     setCardIdx(0);
     setIsFlipped(false);
     setMasteredTerms([]);
+    setGridFlippedTerms({});
   };
 
   // -------------------------------------------------------------------------
@@ -324,20 +460,70 @@ export function InteractivePracticeDeck({
       </div>
 
       {/* ================================================================= */}
-      {/* MODE 1: FLIP-CARD VOCABULARY STUDIO                               */}
+      {/* MODE 1: PICTORIAL FLIP-CARD VOCABULARY STUDIO                     */}
       {/* ================================================================= */}
       {mode === 'flashcards' && currentCard && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
+        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
             <div className="text-xs font-medium text-slate-600">
-              Card <span className="font-mono-tabular font-semibold text-slate-900">{cardIdx + 1}</span> of{' '}
-              <span className="font-mono-tabular font-semibold text-slate-900">{cardQueue.length}</span>
-              {' · '}
+              {flashcardView === 'single' ? (
+                <>
+                  Card <span className="font-mono-tabular font-semibold text-slate-900">{cardIdx + 1}</span> of{' '}
+                  <span className="font-mono-tabular font-semibold text-slate-900">{cardQueue.length}</span>
+                  {' · '}
+                </>
+              ) : (
+                <>
+                  Showing <span className="font-mono-tabular font-semibold text-slate-900">{cardQueue.length}</span>{' '}
+                  pictorial cards ·{' '}
+                </>
+              )}
               <span className="font-mono-tabular font-semibold text-[#2E8B57]">
                 {masteredTerms.length}/{activeVocabulary.length} Mastered
               </span>
             </div>
-            <div className="flex items-center gap-2">
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setFlashcardView('single')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    flashcardView === 'single' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span>Single Card</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopSpeaking();
+                    setFlashcardView('grid');
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    flashcardView === 'grid' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>Picture Grid</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPictureQuiz((prev) => !prev)}
+                aria-pressed={pictureQuiz}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  pictureQuiz
+                    ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {pictureQuiz ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                <span>Picture Quiz: {pictureQuiz ? 'On' : 'Off'}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={handleShuffleDeck}
@@ -367,72 +553,289 @@ export function InteractivePracticeDeck({
             />
           </div>
 
-          {/* Tactile Flashcard Stage */}
-          <button
-            type="button"
-            onClick={() => setIsFlipped((prev) => !prev)}
-            className={`w-full min-h-[240px] rounded-xl border p-8 text-center transition-colors flex flex-col items-center justify-center gap-4 ${
-              isFlipped
-                ? 'border-[#1E3A6D]/40 bg-[#F8FAFC]'
-                : 'border-slate-200 bg-white hover:border-slate-300'
-            }`}
-          >
-            <div className="text-xs font-semibold text-slate-500">
-              {isFlipped ? 'Definition / Meaning' : 'Key Exam Term'} · {currentCardStrand?.shortTitle ?? gradeLabel}
-            </div>
+          {/* Browser Voice Reader Toolbar */}
+          {speechSupported ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {flashcardView === 'single' ? (
+                  <button
+                    type="button"
+                    onClick={handleToggleSpeak}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      isSpeaking
+                        ? 'bg-[#1E3A6D] text-white hover:bg-[#162C54]'
+                        : 'border border-[#1E3A6D]/30 bg-white text-[#1E3A6D] hover:bg-[#1E3A6D]/5'
+                    }`}
+                  >
+                    {isSpeaking ? (
+                      <>
+                        <Square className="h-3.5 w-3.5 fill-current" />
+                        <span>Stop Reading</span>
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 className="h-3.5 w-3.5" />
+                        <span>{isFlipped ? 'Read Meaning' : pictureQuiz ? 'Read Clue' : 'Read Term'}</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  isSpeaking && (
+                    <button
+                      type="button"
+                      onClick={stopSpeaking}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#1E3A6D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#162C54] whitespace-nowrap shrink-0"
+                    >
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                      <span>Stop Reading</span>
+                    </button>
+                  )
+                )}
 
-            {!isFlipped ? (
-              <div className="text-2xl font-bold tracking-tight text-[#1E3A6D] sm:text-3xl text-balance">
-                {currentCard.term}
+                {flashcardView === 'single' && (
+                  <button
+                    type="button"
+                    onClick={() => setAutoRead((prev) => !prev)}
+                    aria-pressed={autoRead}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      autoRead
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {autoRead ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                    <span>Auto-Read: {autoRead ? 'On' : 'Off'}</span>
+                  </button>
+                )}
+
+                {flashcardView === 'grid' && (
+                  <span className="text-xs font-medium text-slate-600">
+                    Tap any card picture to flip, or click Listen to hear it read aloud.
+                  </span>
+                )}
               </div>
-            ) : (
-              <div className="max-w-xl space-y-2">
-                <div className="text-sm font-semibold text-slate-500">{currentCard.term}</div>
-                <p className="text-lg font-medium leading-relaxed text-slate-900 sm:text-xl text-balance">
-                  {currentCard.meaning}
-                </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSpeechRate('0.8')}
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      speechRate === '0.8' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    0.8x Slow
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpeechRate('1.0')}
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      speechRate === '1.0' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    1.0x Normal
+                  </button>
+                </div>
+
+                {availableVoices.length > 1 && (
+                  <select
+                    aria-label="Select browser reading voice"
+                    value={selectedVoiceURI}
+                    onChange={(e) => setSelectedVoiceURI(e.target.value)}
+                    className="h-[34px] max-w-[190px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:border-[#1E3A6D] focus:outline-none"
+                  >
+                    {availableVoices.map((voice) => (
+                      <option key={voice.voiceURI} value={voice.voiceURI}>
+                        {voice.name} ({voice.lang})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
-            )}
-
-            <div className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
-              <Eye className="h-3.5 w-3.5" />
-              <span>{isFlipped ? 'Tap card to show term' : 'Tap card to reveal meaning'}</span>
             </div>
-          </button>
+          ) : (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-500">
+              Browser voice reader is not supported in this browser environment.
+            </div>
+          )}
 
-          {/* Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setIsFlipped(false);
-                setCardIdx((prev) => (prev > 0 ? prev - 1 : cardQueue.length - 1));
-              }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Previous</span>
-            </button>
-
-            <div className="flex flex-wrap items-center gap-2.5">
+          {flashcardView === 'single' ? (
+            <>
+              {/* Tactile Pictorial Flashcard Stage */}
               <button
                 type="button"
-                onClick={handleReviewCardAgain}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 whitespace-nowrap shrink-0"
+                onClick={() => setIsFlipped((prev) => !prev)}
+                className={`w-full min-h-[300px] rounded-xl border p-6 sm:p-8 text-center transition-colors flex flex-col items-center justify-center gap-4 ${
+                  isFlipped
+                    ? 'border-[#1E3A6D]/40 bg-[#F8FAFC]'
+                    : 'border-slate-200 bg-white hover:border-slate-300'
+                }`}
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Practice Again</span>
+                <div className="text-xs font-semibold text-slate-500">
+                  {isFlipped
+                    ? 'Definition / Meaning'
+                    : pictureQuiz
+                      ? 'Picture Clue · Name This Term'
+                      : 'Pictorial Key Term'}{' '}
+                  · {currentCardStrand?.shortTitle ?? gradeLabel}
+                </div>
+
+                {!isFlipped ? (
+                  <div className="flex w-full flex-col items-center gap-4">
+                    <FlashcardIllustration term={currentCard.term} size="stage" />
+                    {pictureQuiz ? (
+                      <div className="text-lg font-semibold text-[#1E3A6D] sm:text-xl text-balance">
+                        What ICT or STEM term does this picture show?
+                      </div>
+                    ) : (
+                      <div className="text-2xl font-bold tracking-tight text-[#1E3A6D] sm:text-3xl text-balance">
+                        {currentCard.term}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex w-full max-w-2xl flex-col items-center gap-4 sm:flex-row sm:text-left">
+                    <FlashcardIllustration term={currentCard.term} size="mini" />
+                    <div className="space-y-1.5">
+                      <div className="text-lg font-bold text-[#1E3A6D]">{currentCard.term}</div>
+                      <p className="text-base font-medium leading-relaxed text-slate-900 sm:text-lg text-balance">
+                        {currentCard.meaning}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                  <Eye className="h-3.5 w-3.5" />
+                  <span>
+                    {isFlipped
+                      ? 'Tap card to return to picture'
+                      : pictureQuiz
+                        ? 'Tap card to check answer & meaning'
+                        : 'Tap card to reveal meaning'}
+                  </span>
+                </div>
               </button>
-              <button
-                type="button"
-                onClick={handleMarkCardGotIt}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#2E8B57] px-4 py-2 text-xs font-semibold text-white hover:bg-[#236E44] whitespace-nowrap shrink-0"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Got It! Next Card</span>
-              </button>
+
+              {/* Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFlipped(false);
+                    setCardIdx((prev) => (prev > 0 ? prev - 1 : cardQueue.length - 1));
+                  }}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Previous</span>
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleReviewCardAgain}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Practice Again</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleMarkCardGotIt}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#2E8B57] px-4 py-2 text-xs font-semibold text-white hover:bg-[#236E44] whitespace-nowrap shrink-0"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>Got It! Next Card</span>
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            /* Pictorial Flashcards Grid Gallery */
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {cardQueue.map((item, idx) => {
+                const flipped = Boolean(gridFlippedTerms[item.term]);
+                const mastered = masteredTerms.includes(item.term);
+                const itemStrand = strands.find((s) => s.id === item.strandId);
+                return (
+                  <div
+                    key={item.term}
+                    className={`flex flex-col justify-between overflow-hidden rounded-xl border transition-colors ${
+                      mastered ? 'border-emerald-300 bg-emerald-50/20' : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGridFlippedTerms((prev) => ({
+                          ...prev,
+                          [item.term]: !prev[item.term],
+                        }))
+                      }
+                      className="flex flex-1 flex-col items-center justify-between gap-3 p-4 text-center hover:bg-slate-50/60"
+                    >
+                      {!flipped ? (
+                        <>
+                          <FlashcardIllustration term={item.term} size="grid" />
+                          <div className="space-y-1">
+                            <div className="text-base font-bold text-[#1E3A6D]">
+                              {pictureQuiz ? 'Tap to reveal term' : item.term}
+                            </div>
+                            <div className="text-[11px] font-medium text-slate-500">Tap picture to flip</div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex min-h-[168px] flex-col items-center justify-center gap-2 px-1">
+                          <div className="text-sm font-bold text-[#1E3A6D]">{item.term}</div>
+                          <p className="text-xs font-medium leading-relaxed text-slate-700">{item.meaning}</p>
+                          <div className="mt-1 text-[11px] font-medium text-slate-400">Tap to see picture</div>
+                        </div>
+                      )}
+                    </button>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50 px-3 py-2">
+                      <span className="truncate text-[11px] font-medium text-slate-500">
+                        {itemStrand?.shortTitle ?? gradeLabel}
+                        {mastered ? ' · Mastered' : ''}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {speechSupported && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speakText(
+                                flipped
+                                  ? `${item.term}. ${item.meaning}`
+                                  : pictureQuiz
+                                    ? item.meaning
+                                    : `${item.term}. ${item.meaning}`,
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-[#1E3A6D] hover:bg-slate-100 whitespace-nowrap shrink-0"
+                          >
+                            <Volume2 className="h-3 w-3" />
+                            <span>Listen</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCardIdx(idx);
+                            setIsFlipped(false);
+                            setFlashcardView('single');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                        >
+                          <span>Study</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          </div>
+          )}
         </div>
       )}
 
