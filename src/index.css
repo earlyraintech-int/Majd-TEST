@@ -198,3 +198,132 @@
     }
   }
 }
+
+
+/* Worksheet discovery and activity styling */
+@layer components {
+  .worksheet-picker {
+    border: 1px solid #dbeafe;
+    border-radius: 1.5rem;
+    background: #f0f8ff;
+    padding: clamp(1rem, 2.5vw, 1.5rem);
+    box-shadow: 0 5px 0 #dfedff;
+  }
+
+  .worksheet-picker h2 {
+    color: #173b6c;
+    font-size: 1.25rem;
+    letter-spacing: -.025em;
+  }
+
+  .worksheet-picker p {
+    max-width: 52rem;
+    font-size: .875rem;
+    line-height: 1.55;
+  }
+
+  .worksheet-topic-card {
+    position: relative;
+    min-height: 116px;
+    overflow: hidden;
+    border-radius: 1.15rem;
+    padding: 1rem;
+    box-shadow: 0 4px 0 rgb(43 79 117 / 8%);
+    transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+  }
+
+  .worksheet-topic-card::after {
+    content: "✦";
+    position: absolute;
+    right: .75rem;
+    bottom: -.55rem;
+    color: #38a8d6;
+    font-size: 3.3rem;
+    line-height: 1;
+    opacity: .12;
+    transform: rotate(-12deg);
+    pointer-events: none;
+  }
+
+  .worksheet-topic-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 8px 0 rgb(43 79 117 / 8%), 0 12px 20px rgb(43 79 117 / 8%);
+  }
+
+  .worksheet-topic-card:focus-visible {
+    outline: 4px solid #ffbf47;
+    outline-offset: 3px;
+  }
+
+  .worksheet-topic-card > div:nth-child(2) {
+    position: relative;
+    z-index: 1;
+    margin-top: .6rem;
+    font-size: 1rem;
+    line-height: 1.25;
+  }
+
+  .worksheet-topic-card > div:nth-child(3) {
+    position: relative;
+    z-index: 1;
+    margin-top: .3rem;
+    max-width: 82%;
+    line-height: 1.4;
+  }
+
+  .worksheet-topic-card > div:first-child span:last-child {
+    border-radius: 999px;
+    background: #eaf3ff;
+    padding: .2rem .55rem;
+    color: #315d88;
+    font-size: .68rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .worksheet-sheet {
+    overflow: hidden;
+    border-color: #e3eaf4;
+    border-radius: 1.5rem;
+    box-shadow: 0 12px 35px rgb(51 65 85 / 7%);
+  }
+
+  .worksheet-sheet > header:first-child {
+    border: 0;
+    border-radius: 1.2rem;
+    background: #fff7e8;
+    padding: 1.25rem;
+  }
+
+  .worksheet-sheet > header:first-child h1 {
+    color: #183b66;
+    font-size: clamp(1.55rem, 3vw, 2rem);
+  }
+
+  .worksheet-question-card {
+    border-color: #e4eaf2;
+    border-radius: 1.15rem;
+    box-shadow: 0 3px 0 rgb(38 57 88 / 5%);
+  }
+
+  .worksheet-question-card button {
+    min-height: 48px;
+    border-radius: .85rem;
+    font-size: .875rem;
+  }
+
+  @media (max-width: 640px) {
+    .worksheet-topic-card {
+      min-height: 108px;
+    }
+
+    .worksheet-sheet {
+      padding: 1rem;
+      border-radius: 1.15rem;
+    }
+
+    .worksheet-sheet > header:first-child {
+      padding: 1rem;
+    }
+  }
+}
