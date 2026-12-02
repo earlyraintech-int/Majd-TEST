@@ -1,6 +1,6 @@
 {
   "name": "Majd International School — Grade 3 ICT & STEM Revision Analytics",
-  "description": "Pre-revision and post-revision diagnostic testing, weakness analytics, and interactive study guide for Majd International School Grade 3 ICT & STEM students.",
+  "description": "Help your child revise ICT & STEM at home with fun Practice Games, picture Revision Notes, and Topic Worksheets for Grades 1–6.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
