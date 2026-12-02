@@ -67,3 +67,134 @@
     break-inside: avoid;
   }
 }
+
+
+/* Kid-friendly learner portal refresh */
+@layer components {
+  body {
+    background-color: #fffaf0;
+    background-image: radial-gradient(#f7dca4 0.75px, transparent 0.75px);
+    background-size: 22px 22px;
+  }
+
+  /* Learner home hero */
+  section[class*="max-w-5xl"][class*="space-y-8"] > div:first-of-type {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: 2rem;
+    background: #5b4bd8;
+    box-shadow: 0 16px 0 #e9e2ff, 0 22px 40px rgb(60 48 120 / 14%);
+  }
+
+  section[class*="max-w-5xl"][class*="space-y-8"] > div:first-of-type::before,
+  section[class*="max-w-5xl"][class*="space-y-8"] > div:first-of-type::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    border-radius: 999px;
+    pointer-events: none;
+  }
+
+  section[class*="max-w-5xl"][class*="space-y-8"] > div:first-of-type::before {
+    width: 190px;
+    height: 190px;
+    right: -36px;
+    top: -76px;
+    background: #ffca57;
+    box-shadow: -590px 176px 0 -48px #ff8b7b;
+    opacity: .95;
+  }
+
+  section[class*="max-w-5xl"][class*="space-y-8"] > div:first-of-type::after {
+    width: 84px;
+    height: 84px;
+    right: 20%;
+    bottom: -50px;
+    background: #65d5bb;
+  }
+
+  section[class*="max-w-5xl"][class*="space-y-8"] > div:first-of-type h1 {
+    letter-spacing: -.04em;
+    line-height: 1.08;
+    text-shadow: 0 3px 0 rgb(34 24 91 / 18%);
+  }
+
+  section[class*="max-w-5xl"][class*="space-y-8"] > div:first-of-type p {
+    color: #f0edff;
+    font-size: 1rem;
+  }
+
+  /* Grade cards become tactile learning-world tiles */
+  section[class*="max-w-5xl"][class*="space-y-8"] > div.grid > button {
+    position: relative;
+    min-height: 184px;
+    overflow: hidden;
+    border-width: 2px;
+    border-radius: 1.5rem;
+    padding: 1.35rem;
+    box-shadow: 0 7px 0 rgb(38 57 88 / 10%), 0 14px 24px rgb(38 57 88 / 7%);
+    transition: transform .18s ease, box-shadow .18s ease;
+  }
+
+  section[class*="max-w-5xl"][class*="space-y-8"] > div.grid > button::after {
+    content: "";
+    position: absolute;
+    right: 1rem;
+    bottom: .4rem;
+    width: 78px;
+    height: 78px;
+    border-radius: 50%;
+    opacity: .16;
+    background: currentColor;
+    pointer-events: none;
+  }
+
+  section[class*="max-w-5xl"][class*="space-y-8"] > div.grid > button:hover {
+    transform: translateY(-5px) rotate(-.5deg);
+    box-shadow: 0 11px 0 rgb(38 57 88 / 10%), 0 20px 30px rgb(38 57 88 / 12%);
+  }
+
+  section[class*="max-w-5xl"][class*="space-y-8"] > div.grid > button:focus-visible,
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 4px solid #ffbf47;
+    outline-offset: 3px;
+  }
+
+  section[class*="max-w-5xl"][class*="space-y-8"] > div.grid > button > div:first-child > div:last-child {
+    width: 3.5rem;
+    height: 3.5rem;
+    border-radius: 1.2rem;
+    font-size: 1rem;
+    box-shadow: 0 4px 0 rgb(0 0 0 / 10%);
+  }
+
+  section[class*="max-w-5xl"][class*="space-y-8"] > div.grid > button > div:last-child {
+    position: relative;
+    z-index: 1;
+    font-size: .9rem;
+  }
+
+  /* Rounded, welcoming controls across learner activities */
+  main button, main select, main input {
+    transition: transform .16s ease, box-shadow .16s ease, background-color .16s ease;
+  }
+
+  main button:not(:disabled):active {
+    transform: translateY(1px) scale(.99);
+  }
+
+  @media (max-width: 640px) {
+    section[class*="max-w-5xl"][class*="space-y-8"] {
+      gap: 1.5rem;
+    }
+
+    section[class*="max-w-5xl"][class*="space-y-8"] > div:first-of-type {
+      border-radius: 1.5rem;
+    }
+
+    section[class*="max-w-5xl"][class*="space-y-8"] > div.grid > button {
+      min-height: 154px;
+    }
+  }
+}
