@@ -158,7 +158,7 @@ export function GroupedTopicWorksheets({
   return (
     <div className="space-y-6">
       {/* Grouped Topic Selector Strip (Hidden when printing) */}
-      <div className="no-print rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+      <div className="worksheet-picker no-print rounded-xl border border-slate-200 bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
@@ -202,7 +202,7 @@ export function GroupedTopicWorksheets({
                 key={strand.id}
                 type="button"
                 onClick={() => handleSelectStrandTab(strand.id)}
-                className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors ${
+                className={`worksheet-topic-card flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors ${
                   isActive
                     ? 'border-[#0284C7] bg-sky-50'
                     : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40'
@@ -225,7 +225,7 @@ export function GroupedTopicWorksheets({
       </div>
 
       {/* Printable & Interactive Worksheet Sheet */}
-      <article className="print-worksheet-sheet rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-8">
+      <article className="worksheet-sheet print-worksheet-sheet rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-8">
         {/* Worksheet Title Header */}
         <header className="border-b border-slate-200 pb-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -323,7 +323,7 @@ export function GroupedTopicWorksheets({
                 return (
                   <div
                     key={q.id}
-                    className="print-break-inside-avoid rounded-xl border border-slate-200 bg-white p-5 space-y-3.5"
+                    className="worksheet-question-card print-break-inside-avoid rounded-xl border border-slate-200 bg-white p-5 space-y-3.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="text-xs font-medium text-slate-500">
