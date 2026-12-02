@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Eye, Lock, Play, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Eye, Lock, Play, Users, Volume2, VolumeX } from 'lucide-react';
+import { useSpeech } from '../context/SpeechContext';
 import { getGradeConfig, getQuestionsByGradeAndPhase } from '../data/grades';
 import { AssessmentAttempt, AssessmentPhase, GradeLevel, StudentRecord } from '../types/assessment';
 import { buildAttemptFromSelections } from '../utils/analytics';
 import { QuestionVisualCard } from './QuestionVisualCard';
+import { SpeakButton } from './SpeakButton';
 
 interface AssessmentViewProps {
   gradeLevel: GradeLevel;
@@ -54,6 +56,9 @@ export function AssessmentView({
   const [showUnansweredWarning, setShowUnansweredWarning] = useState(false);
   const [testingStudent, setTestingStudent] = useState<StudentRecord | null>(null);
   const [testingGradeLevel, setTestingGradeLevel] = useState<GradeLevel>(gradeLevel);
+  const [autoReadQuestions, setAutoReadQuestions] = useState(false);
+
+  const { supported: speechSupported, speak, stop: stopSpeech } = useSpeech();
 
   useEffect(() => {
     setPhase(initialPhase);
@@ -104,6 +109,38 @@ export function AssessmentView({
   const questions = getQuestionsByGradeAndPhase(activeRunGrade, phase);
   const currentQuestion = questions[currentIndex];
   const answeredCount = questions.filter((q) => selections[q.id] !== undefined).length;
+
+  const liveQuestionSpeechText =
+    isRunning && currentQuestion
+      ? `Question ${currentIndex + 1} of ${questions.length}. ${currentQuestion.prompt}. Options: ${currentQuestion.options
+          .map((opt, idx) => `${String.fromCharCode(65 + idx)}, ${opt}`)
+          .join('. ')}`
+      : '';
+
+  useEffect(() => {
+    if (!speechSupported || !isRunning || !currentQuestion) return;
+    if (autoReadQuestions && liveQuestionSpeechText) {
+      speak(liveQuestionSpeechText, `live-q-${currentQuestion.id}`);
+      return () => {
+        stopSpeech();
+      };
+    }
+    return undefined;
+  }, [
+    autoReadQuestions,
+    isRunning,
+    currentQuestion,
+    liveQuestionSpeechText,
+    speechSupported,
+    speak,
+    stopSpeech,
+  ]);
+
+  useEffect(() => {
+    if (!isRunning) {
+      stopSpeech();
+    }
+  }, [isRunning, stopSpeech]);
 
   const handleStartTest = async () => {
     setFormError('');
@@ -221,13 +258,48 @@ export function AssessmentView({
           </div>
 
           <div className="mt-6 space-y-5">
-            <div className="text-xs font-medium text-slate-500">
-              {strand?.title} · {currentQuestion.unitLabel}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-medium text-slate-500">
+                {strand?.title} · {currentQuestion.unitLabel}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <SpeakButton
+                  compact
+                  speechId={`live-q-full-${currentQuestion.id}`}
+                  label="Read Question & Options"
+                  text={liveQuestionSpeechText}
+                />
+                {speechSupported && (
+                  <button
+                    type="button"
+                    data-speech-ignore="true"
+                    onClick={() => setAutoReadQuestions((prev) => !prev)}
+                    aria-pressed={autoReadQuestions}
+                    className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                      autoReadQuestions
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {autoReadQuestions ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+                    <span>Auto-Read: {autoReadQuestions ? 'On' : 'Off'}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <h3 className="text-xl font-semibold leading-snug text-slate-900 text-balance">
-              {currentQuestion.prompt}
-            </h3>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <h3 className="flex-1 text-xl font-semibold leading-snug text-slate-900 text-balance">
+                {currentQuestion.prompt}
+              </h3>
+              <SpeakButton
+                compact
+                speechId={`live-q-prompt-${currentQuestion.id}`}
+                label="Read Question"
+                text={currentQuestion.prompt}
+              />
+            </div>
 
             {currentQuestion.visual && <QuestionVisualCard visual={currentQuestion.visual} />}
 
@@ -236,29 +308,37 @@ export function AssessmentView({
                 const isSelected = selectedOption === idx;
                 const letter = String.fromCharCode(65 + idx);
                 return (
-                  <button
-                    key={`${currentQuestion.id}-opt-${idx}`}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    onClick={() => handleSelectOption(currentQuestion.id, idx)}
-                    className={`flex w-full items-center gap-3.5 rounded-lg border px-4 py-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E3A6D] ${
-                      isSelected
-                        ? 'border-[#1E3A6D] bg-slate-50 text-slate-950'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60'
-                    }`}
-                  >
-                    <span
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md font-mono-tabular text-xs font-semibold ${
+                  <div key={`${currentQuestion.id}-opt-${idx}`} className="flex items-stretch gap-2">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => handleSelectOption(currentQuestion.id, idx)}
+                      className={`flex flex-1 items-center gap-3.5 rounded-lg border px-4 py-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E3A6D] ${
                         isSelected
-                          ? 'bg-[#1E3A6D] text-white'
-                          : 'border border-slate-200 bg-slate-50 text-slate-600'
+                          ? 'border-[#1E3A6D] bg-slate-50 text-slate-950'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60'
                       }`}
                     >
-                      {letter}
-                    </span>
-                    <span className="text-sm font-medium leading-relaxed">{option}</span>
-                  </button>
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md font-mono-tabular text-xs font-semibold ${
+                          isSelected
+                            ? 'bg-[#1E3A6D] text-white'
+                            : 'border border-slate-200 bg-slate-50 text-slate-600'
+                        }`}
+                      >
+                        {letter}
+                      </span>
+                      <span className="text-sm font-medium leading-relaxed">{option}</span>
+                    </button>
+                    <SpeakButton
+                      compact
+                      speechId={`live-q-opt-${currentQuestion.id}-${idx}`}
+                      label="Listen"
+                      text={`Option ${letter}. ${option}`}
+                      className="self-center"
+                    />
+                  </div>
                 );
               })}
             </div>
@@ -394,11 +474,19 @@ export function AssessmentView({
               <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl text-balance">
                 {gradeConfig.label} Pre-Revision & Post-Revision Portal
               </h1>
-              <p className="max-w-2xl text-base leading-relaxed text-slate-600">
-                Type your full name and {gradeConfig.label} class section to begin. Every completed test is
-                automatically saved under your name in the school database so teachers can review results and pinpoint
-                weak topics.
-              </p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <p className="max-w-2xl flex-1 text-base leading-relaxed text-slate-600">
+                  Type your full name and {gradeConfig.label} class section to begin. Every completed test is
+                  automatically saved under your name in the school database so teachers can review results and pinpoint
+                  weak topics.
+                </p>
+                <SpeakButton
+                  compact
+                  speechId={`entry-intro-${gradeLevel}`}
+                  label="Listen"
+                  text={`${gradeConfig.label} Pre-Revision and Post-Revision Portal. Type your full name and ${gradeConfig.label} class section to begin. Every completed test is automatically saved under your name in the school database so teachers can review results and pinpoint weak topics.`}
+                />
+              </div>
             </div>
 
             {/* Student Entry & Phase Controls */}
@@ -637,9 +725,17 @@ export function AssessmentView({
           {/* Right Column: Diagnostic Blueprint */}
           <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50 p-5 lg:col-span-5">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                {gradeConfig.label} Coverage Blueprint
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-slate-900">
+                  {gradeConfig.label} Coverage Blueprint
+                </h2>
+                <SpeakButton
+                  compact
+                  speechId={`blueprint-${gradeLevel}`}
+                  label="Listen"
+                  text={`${gradeConfig.label} Coverage Blueprint. Every assessment tests 3 questions per curriculum strand across all ${gradeConfig.units.length} ${gradeConfig.label} ICT and STEM units: ${gradeConfig.strands.map((s) => s.title).join(', ')}.`}
+                />
+              </div>
               <p className="mt-1 text-xs text-slate-600">
                 Every assessment tests 3 questions per curriculum strand across all {gradeConfig.units.length}{' '}
                 {gradeConfig.label} ICT & STEM units.
@@ -720,7 +816,17 @@ export function AssessmentView({
                   <span>
                     Q{idx + 1} · {q.unitLabel}
                   </span>
-                  <span>Skill: {q.skillTested}</span>
+                  <div className="flex items-center gap-3">
+                    <span>Skill: {q.skillTested}</span>
+                    <SpeakButton
+                      compact
+                      speechId={`preview-q-${q.id}`}
+                      label="Listen"
+                      text={`Question ${idx + 1}: ${q.prompt}. Options: ${q.options
+                        .map((o, i) => `${String.fromCharCode(65 + i)}, ${o}`)
+                        .join('. ')}. Correct answer: ${q.options[q.correctIndex]}. Explanation: ${q.explanation}`}
+                    />
+                  </div>
                 </div>
                 <div className="text-sm font-semibold text-slate-900">{q.prompt}</div>
                 {q.visual && <QuestionVisualCard visual={q.visual} />}

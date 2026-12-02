@@ -3,7 +3,9 @@ import { AlertTriangle, CheckSquare, Play, Search, Square } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
 import { GradeLevel, StrandId, StudentRecord } from '../types/assessment';
 import { computeStrandBreakdowns } from '../utils/analytics';
+import { FlashcardIllustration } from './FlashcardIllustration';
 import { InteractivePracticeDeck } from './InteractivePracticeDeck';
+import { SpeakButton } from './SpeakButton';
 
 interface RevisionGuideViewProps {
   gradeLevel: GradeLevel;
@@ -258,97 +260,127 @@ export function RevisionGuideView({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            {filteredUnits.map((unit) => {
-              const isPriority = weakStrandSet.has(unit.strandId);
-              const strand = strands.find((s) => s.id === unit.strandId);
-              const partLabel = unit.part === 'ICT' ? 'Part A: ICT' : unit.part === 'STEM' ? 'Part B: STEM' : null;
-              return (
-                <article
-                  key={`${gradeLevel}-unit-${unit.unitNumber}`}
-                  className={`flex flex-col justify-between rounded-xl border bg-white p-6 ${
-                    isPriority ? 'border-amber-300' : 'border-slate-200'
-                  }`}
-                >
-                  <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-medium text-slate-500">
-                        Unit {unit.unitNumber}
-                        {partLabel ? ` · ${partLabel}` : ''} · {strand?.shortTitle}
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+              <div className="text-xs font-medium text-slate-600">
+                Showing <span className="font-mono-tabular font-semibold text-slate-900">{filteredUnits.length}</span> pictorial summary {filteredUnits.length === 1 ? 'unit' : 'units'} for {gradeConfig.label}
+              </div>
+              <SpeakButton
+                speechId={`notes-all-${gradeLevel}`}
+                label="Read All Shown Units"
+                stopLabel="Stop Reading"
+                text={filteredUnits
+                  .map(
+                    (unit) =>
+                      `Unit ${unit.unitNumber}: ${unit.title}. ${unit.summary}. Key points: ${unit.keyPoints.join('. ')}. Exam Focus: ${unit.examTip}`,
+                  )
+                  .join(' ')}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              {filteredUnits.map((unit) => {
+                const isPriority = weakStrandSet.has(unit.strandId);
+                const strand = strands.find((s) => s.id === unit.strandId);
+                const partLabel = unit.part === 'ICT' ? 'Part A: ICT' : unit.part === 'STEM' ? 'Part B: STEM' : null;
+                const unitSpeechText = `Unit ${unit.unitNumber}: ${unit.title}. ${unit.summary}. Key points: ${unit.keyPoints.join('. ')}. Exam Focus: ${unit.examTip}`;
+                return (
+                  <article
+                    key={`${gradeLevel}-unit-${unit.unitNumber}`}
+                    className={`flex flex-col justify-between rounded-xl border bg-white p-6 ${
+                      isPriority ? 'border-amber-300' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-medium text-slate-500">
+                          Unit {unit.unitNumber}
+                          {partLabel ? ` · ${partLabel}` : ''} · {strand?.shortTitle}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {isPriority && (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
+                              <AlertTriangle className="h-3.5 w-3.5" />
+                              <span>Priority Review</span>
+                            </span>
+                          )}
+                          <SpeakButton
+                            compact
+                            speechId={`unit-${gradeLevel}-${unit.unitNumber}`}
+                            label="Listen"
+                            text={unitSpeechText}
+                          />
+                        </div>
                       </div>
-                      {isPriority && (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
-                          <AlertTriangle className="h-3.5 w-3.5" />
-                          <span>Priority Review</span>
-                        </span>
+
+                      <FlashcardIllustration term={unit.title} size="unit" />
+
+                      <h2 className="text-lg font-bold text-slate-900">
+                        {String(unit.unitNumber).padStart(2, '0')}. {unit.title}
+                      </h2>
+
+                      <p className="text-sm leading-relaxed text-slate-600">{unit.summary}</p>
+
+                      <ul className="list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-slate-700">
+                        {unit.keyPoints.map((pt) => (
+                          <li key={pt}>{pt}</li>
+                        ))}
+                      </ul>
+
+                      {unit.codeSnippet && (
+                        <div className="overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100">
+                          <div className="border-b border-slate-700 bg-slate-800/80 px-3 py-1.5 text-[11px] font-semibold text-slate-300">
+                            {unit.codeSnippet.title}
+                          </div>
+                          <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed">
+                            {unit.codeSnippet.lines.map((line, i) => (
+                              <div key={`${unit.unitNumber}-line-${i}`} className="flex gap-3">
+                                <span className="w-5 select-none text-right font-mono-tabular text-slate-500">
+                                  {i + 1}
+                                </span>
+                                <span className="text-emerald-300">{line}</span>
+                              </div>
+                            ))}
+                          </pre>
+                        </div>
+                      )}
+
+                      {unit.comparisonTable && (
+                        <div className="overflow-hidden rounded-lg border border-slate-200">
+                          <table className="w-full border-collapse text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-200 bg-slate-50">
+                                {unit.comparisonTable.headers.map((h) => (
+                                  <th key={h} className="px-3 py-2 font-semibold text-slate-800">
+                                    {h}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200 bg-white">
+                              {unit.comparisonTable.rows.map((row, idx) => (
+                                <tr key={`${row[0]}-${idx}`}>
+                                  {row.map((cell, cIdx) => (
+                                    <td key={`${cell}-${cIdx}`} className="px-3 py-2 text-slate-700">
+                                      {cell}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       )}
                     </div>
 
-                    <h2 className="text-lg font-bold text-slate-900">
-                      {String(unit.unitNumber).padStart(2, '0')}. {unit.title}
-                    </h2>
-
-                    <p className="text-sm leading-relaxed text-slate-600">{unit.summary}</p>
-
-                    <ul className="list-disc space-y-1.5 pl-5 text-xs leading-relaxed text-slate-700">
-                      {unit.keyPoints.map((pt) => (
-                        <li key={pt}>{pt}</li>
-                      ))}
-                    </ul>
-
-                    {unit.codeSnippet && (
-                      <div className="overflow-hidden rounded-lg border border-slate-700 bg-slate-900 text-slate-100">
-                        <div className="border-b border-slate-700 bg-slate-800/80 px-3 py-1.5 text-[11px] font-semibold text-slate-300">
-                          {unit.codeSnippet.title}
-                        </div>
-                        <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed">
-                          {unit.codeSnippet.lines.map((line, i) => (
-                            <div key={`${unit.unitNumber}-line-${i}`} className="flex gap-3">
-                              <span className="w-5 select-none text-right font-mono-tabular text-slate-500">
-                                {i + 1}
-                              </span>
-                              <span className="text-emerald-300">{line}</span>
-                            </div>
-                          ))}
-                        </pre>
-                      </div>
-                    )}
-
-                    {unit.comparisonTable && (
-                      <div className="overflow-hidden rounded-lg border border-slate-200">
-                        <table className="w-full border-collapse text-left text-xs">
-                          <thead>
-                            <tr className="border-b border-slate-200 bg-slate-50">
-                              {unit.comparisonTable.headers.map((h) => (
-                                <th key={h} className="px-3 py-2 font-semibold text-slate-800">
-                                  {h}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-200 bg-white">
-                            {unit.comparisonTable.rows.map((row, idx) => (
-                              <tr key={`${row[0]}-${idx}`}>
-                                {row.map((cell, cIdx) => (
-                                  <td key={`${cell}-${cIdx}`} className="px-3 py-2 text-slate-700">
-                                    {cell}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-5 border-t border-slate-200 pt-3.5 text-xs text-slate-600">
-                    <strong className="text-slate-900">Exam Focus: </strong>
-                    {unit.examTip}
-                  </div>
-                </article>
-              );
-            })}
+                    <div className="mt-5 border-t border-slate-200 pt-3.5 text-xs text-slate-600">
+                      <strong className="text-slate-900">Exam Focus: </strong>
+                      {unit.examTip}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           </div>
         )
       )}
@@ -368,44 +400,71 @@ export function RevisionGuideView({
 
       {/* Tab 3: Exam Vocabulary */}
       {activeTab === 'vocabulary' && (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          <table className="w-full border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <th className="px-5 py-3">Exam Term</th>
-                <th className="px-5 py-3">Meaning</th>
-                <th className="px-5 py-3">Curriculum Strand</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {filteredVocabulary.length === 0 ? (
-                <tr>
-                  <td colSpan={3} className="px-5 py-8 text-center text-sm text-slate-500">
-                    No vocabulary terms match your current search or filter.
-                  </td>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <div className="text-xs font-medium text-slate-600">
+              Showing <span className="font-mono-tabular font-semibold text-slate-900">{filteredVocabulary.length}</span> pictorial vocabulary {filteredVocabulary.length === 1 ? 'term' : 'terms'}
+            </div>
+            <SpeakButton
+              speechId={`vocab-all-${gradeLevel}`}
+              label="Read All Vocabulary"
+              stopLabel="Stop Reading"
+              text={filteredVocabulary.map((item) => `${item.term}. ${item.meaning}`).join('. ')}
+            />
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="px-4 py-3">Picture</th>
+                  <th className="px-4 py-3">Exam Term</th>
+                  <th className="px-4 py-3">Meaning</th>
+                  <th className="px-4 py-3">Curriculum Strand</th>
+                  <th className="px-4 py-3 text-right">Audio</th>
                 </tr>
-              ) : (
-                filteredVocabulary.map((item) => {
-                  const strand = strands.find((s) => s.id === item.strandId);
-                  const isPriority = weakStrandSet.has(item.strandId);
-                  return (
-                    <tr key={`${gradeLevel}-${item.term}`} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-3 font-semibold text-slate-900">{item.term}</td>
-                      <td className="px-5 py-3 text-slate-700">{item.meaning}</td>
-                      <td className="px-5 py-3 text-xs text-slate-500">
-                        {strand?.shortTitle}
-                        {isPriority && <span className="ml-2 font-semibold text-amber-700">· Priority</span>}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filteredVocabulary.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-5 py-8 text-center text-sm text-slate-500">
+                      No vocabulary terms match your current search or filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredVocabulary.map((item) => {
+                    const strand = strands.find((s) => s.id === item.strandId);
+                    const isPriority = weakStrandSet.has(item.strandId);
+                    return (
+                      <tr key={`${gradeLevel}-${item.term}`} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-2.5">
+                          <FlashcardIllustration term={item.term} size="thumb" />
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-slate-900">{item.term}</td>
+                        <td className="px-4 py-3 text-slate-700">{item.meaning}</td>
+                        <td className="px-4 py-3 text-xs text-slate-500">
+                          {strand?.shortTitle}
+                          {isPriority && <span className="ml-2 font-semibold text-amber-700">· Priority</span>}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <SpeakButton
+                            compact
+                            speechId={`vocab-${gradeLevel}-${item.term}`}
+                            label="Listen"
+                            text={`${item.term}. ${item.meaning}`}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
-      {/* Tab 3: End-of-Term Revision Checklist */}
+      {/* Tab 4: End-of-Term Revision Checklist */}
       {activeTab === 'checklist' && (
         <div className="rounded-xl border border-slate-200 bg-white p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
@@ -418,8 +477,16 @@ export function RevisionGuideView({
                 {activeStudent ? ` Items marked Priority match ${activeStudent.name}’s weak strands.` : ''}
               </p>
             </div>
-            <div className="font-mono-tabular text-sm font-semibold text-slate-900">
-              {completedChecklistCount} / {checklist.length} Completed
+            <div className="flex flex-wrap items-center gap-3">
+              <SpeakButton
+                speechId={`checklist-all-${gradeLevel}`}
+                label="Read Checklist"
+                stopLabel="Stop Reading"
+                text={filteredChecklist.map((item, idx) => `Item ${idx + 1}: ${item.text}`).join('. ')}
+              />
+              <div className="font-mono-tabular text-sm font-semibold text-slate-900">
+                {completedChecklistCount} / {checklist.length} Completed
+              </div>
             </div>
           </div>
 
@@ -433,31 +500,41 @@ export function RevisionGuideView({
                 const checked = checkedSet.has(item.id);
                 const isPriority = weakStrandSet.has(item.strandId);
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    onClick={() => onToggleChecklistItem(item.id)}
-                    className="flex w-full items-center justify-between gap-4 py-3 text-left transition-colors hover:bg-slate-50/80 px-2 rounded-md"
+                    className="flex items-center justify-between gap-3 py-2.5 px-2 rounded-md transition-colors hover:bg-slate-50/80"
                   >
-                    <div className="flex items-center gap-3">
-                      {checked ? (
-                        <CheckSquare className="h-4 w-4 text-[#2E8B57] shrink-0" />
-                      ) : (
-                        <Square className="h-4 w-4 text-slate-400 shrink-0" />
-                      )}
-                      <span className={`text-sm ${checked ? 'text-slate-400 line-through' : 'text-slate-800'}`}>
-                        {item.text}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3 text-xs shrink-0">
-                      {isPriority && !checked && (
-                        <span className="font-semibold text-amber-700">Priority</span>
-                      )}
-                      <span className="font-mono-tabular text-slate-500">
-                        {item.section ? `${item.section} · ` : ''}Unit {item.unitNumber}
-                      </span>
-                    </div>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleChecklistItem(item.id)}
+                      className="flex flex-1 items-center justify-between gap-4 text-left min-w-0 py-1"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {checked ? (
+                          <CheckSquare className="h-4 w-4 text-[#2E8B57] shrink-0" />
+                        ) : (
+                          <Square className="h-4 w-4 text-slate-400 shrink-0" />
+                        )}
+                        <span className={`text-sm ${checked ? 'text-slate-400 line-through' : 'text-slate-800'}`}>
+                          {item.text}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3 text-xs shrink-0">
+                        {isPriority && !checked && (
+                          <span className="font-semibold text-amber-700">Priority</span>
+                        )}
+                        <span className="font-mono-tabular text-slate-500">
+                          {item.section ? `${item.section} · ` : ''}Unit {item.unitNumber}
+                        </span>
+                      </div>
+                    </button>
+                    <SpeakButton
+                      compact
+                      speechId={`chk-${item.id}`}
+                      label="Listen"
+                      text={item.text}
+                    />
+                  </div>
                 );
               })
             )}

@@ -14,6 +14,7 @@ import { getGradeConfig, getQuestionsByGradeAndPhase } from '../data/grades';
 import { AssessmentPhase, GradeLevel, MasteryStatus, StrandId, StudentRecord } from '../types/assessment';
 import { computeStrandBreakdowns, getMasteryLabel, getStudentGradeLevel } from '../utils/analytics';
 import { StudentAnalyticsGraphs } from './AnalyticsGraphs';
+import { SpeakButton } from './SpeakButton';
 
 interface WeaknessAnalyticsViewProps {
   gradeLevel: GradeLevel;
@@ -241,6 +242,20 @@ export function WeaknessAnalyticsView({
         </div>
       ) : (
         <>
+          {/* Summary Voice Bar for Student Report */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+            <div className="text-xs font-medium text-slate-600">
+              Listening summary available for <strong className="text-slate-900">{student.name}</strong>’s scores,
+              strands, and missed questions
+            </div>
+            <SpeakButton
+              speechId={`report-summary-${student.id}`}
+              label="Read Report Summary"
+              stopLabel="Stop Reading"
+              text={`Weakness report for ${student.name}, ${student.classSection}, ${studentGradeCfg.label}. Pre-revision score: ${prePct !== null ? `${prePct} percent` : 'not yet taken'}. Post-revision score: ${postPct !== null ? `${postPct} percent` : 'pending'}. ${gainDelta !== null ? `Learning gain: ${gainDelta >= 0 ? 'plus ' : ''}${gainDelta} percent. ` : ''}${weakStrands.length > 0 ? `Weak strands needing revision: ${weakStrands.map((w) => `${w.strand.title} at ${w.latestPercentage} percent`).join(', ')}.` : 'All curriculum strands are mastered at 80 percent or higher.'}`}
+            />
+          </div>
+
           {/* 4-Column KPI Strip */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -492,17 +507,25 @@ export function WeaknessAnalyticsView({
                           <span className="text-xs font-medium text-slate-500">
                             Q{idx + 1} · {q.unitLabel}
                           </span>
-                          {isCorrect ? (
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>Correct</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
-                              <XCircle className="h-3.5 w-3.5" />
-                              <span>Incorrect</span>
-                            </span>
-                          )}
+                          <div className="flex items-center gap-3">
+                            {isCorrect ? (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>Correct</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
+                                <XCircle className="h-3.5 w-3.5" />
+                                <span>Incorrect</span>
+                              </span>
+                            )}
+                            <SpeakButton
+                              compact
+                              speechId={`full-ans-${student.id}-${q.id}`}
+                              label="Listen"
+                              text={`Question ${idx + 1}: ${q.prompt}. Student answered: ${selectedIdx >= 0 ? q.options[selectedIdx] : 'No answer selected'}. Correct answer: ${q.options[q.correctIndex]}.`}
+                            />
+                          </div>
                         </div>
                         <div className="text-sm font-semibold text-slate-900">{q.prompt}</div>
                         <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
@@ -555,24 +578,40 @@ export function WeaknessAnalyticsView({
                         <p className="mt-0.5 text-xs text-slate-600">{weak.strand.description}</p>
                       </div>
 
-                      {!isKioskMode && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenRevisionStrand(weak.strand.id)}
-                          className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A6D] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#162C54] whitespace-nowrap shrink-0"
-                        >
-                          <BookOpen className="h-3.5 w-3.5" />
-                          <span>Study Units {weak.strand.units.join(', ')}</span>
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <SpeakButton
+                          compact
+                          speechId={`weak-strand-${student.id}-${weak.strand.id}`}
+                          label="Listen"
+                          text={`${weak.strand.title}, Units ${weak.strand.units.join(', ')}. Latest score: ${weak.latestPercentage} percent. ${weak.strand.description}. ${weak.missedQuestions.length} missed ${weak.missedQuestions.length === 1 ? 'question' : 'questions'}.`}
+                        />
+                        {!isKioskMode && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRevisionStrand(weak.strand.id)}
+                            className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A6D] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#162C54] whitespace-nowrap shrink-0"
+                          >
+                            <BookOpen className="h-3.5 w-3.5" />
+                            <span>Study Units {weak.strand.units.join(', ')}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {weak.missedQuestions.length > 0 ? (
                       <div className="mt-4 divide-y divide-slate-200">
                         {weak.missedQuestions.map(({ question, selectedIndex }) => (
                           <div key={question.id} className="py-4 first:pt-1 last:pb-0">
-                            <div className="text-xs font-medium text-slate-500">
-                              {question.unitLabel} · Skill: {question.skillTested}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="text-xs font-medium text-slate-500">
+                                {question.unitLabel} · Skill: {question.skillTested}
+                              </div>
+                              <SpeakButton
+                                compact
+                                speechId={`missed-q-${student.id}-${question.id}`}
+                                label="Listen"
+                                text={`${question.unitLabel}. ${question.prompt}. Student answered: ${selectedIndex >= 0 ? question.options[selectedIndex] : 'No answer selected'}. Correct answer: ${question.options[question.correctIndex]}. Summary Note Review: ${question.explanation}`}
+                              />
                             </div>
                             <div className="mt-1 text-sm font-semibold text-slate-900">{question.prompt}</div>
 

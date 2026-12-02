@@ -4,6 +4,7 @@ import { getGradeConfig } from '../data/grades';
 import { GradeLevel, StudentRecord } from '../types/assessment';
 import { computeCohortSummary, computeStrandBreakdowns } from '../utils/analytics';
 import { CohortAnalyticsGraphs } from './AnalyticsGraphs';
+import { SpeakButton } from './SpeakButton';
 
 interface ClassOverviewViewProps {
   gradeLevel: GradeLevel;
@@ -135,6 +136,13 @@ export function ClassOverviewView({
               </option>
             ))}
           </select>
+
+          <SpeakButton
+            speechId={`class-summary-${gradeLevel}-${sectionFilter}`}
+            label="Read Class Summary"
+            stopLabel="Stop Reading"
+            text={`${gradeConfig.label} class overview. ${cohort.totalStudents} students in cohort, with ${cohort.postCompletedCount} post-tested. Average pre-revision score: ${cohort.avgPrePercentage !== null ? `${cohort.avgPrePercentage} percent` : 'not yet available'}. Average post-revision score: ${cohort.avgPostPercentage !== null ? `${cohort.avgPostPercentage} percent` : 'not yet available'}. ${cohort.weakestStrand ? `Most common class weakness is ${cohort.weakestStrand.title} with a class average of ${cohort.weakestStrand.avgLatest} percent and ${cohort.weakestStrand.weakStudentCount} students scoring below 67 percent.` : 'No strand weakness data recorded yet.'}`}
+          />
 
           <button
             type="button"

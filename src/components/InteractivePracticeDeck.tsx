@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -19,10 +19,12 @@ import {
   VolumeX,
   XCircle,
 } from 'lucide-react';
+import { useSpeech } from '../context/SpeechContext';
 import { GRADE_SORTER_CHALLENGES, SorterChallenge } from '../data/practiceChallenges';
 import { GradeLevel, Question, StrandId, StrandInfo, VocabularyTerm } from '../types/assessment';
 import { FlashcardIllustration } from './FlashcardIllustration';
 import { QuestionVisualCard } from './QuestionVisualCard';
+import { SpeakButton } from './SpeakButton';
 
 type PracticeMode = 'flashcards' | 'match' | 'sorter' | 'challenge';
 
@@ -96,92 +98,15 @@ export function InteractivePracticeDeck({
   const [pictureQuiz, setPictureQuiz] = useState(false);
   const [gridFlippedTerms, setGridFlippedTerms] = useState<Record<string, boolean>>({});
 
-  // Browser Web Speech API Voice Reader State
-  const speechSupported =
-    typeof window !== 'undefined' &&
-    'speechSynthesis' in window &&
-    typeof SpeechSynthesisUtterance !== 'undefined';
-  const [isSpeaking, setIsSpeaking] = useState(false);
+  // Shared Browser Web Speech API Voice Reader
+  const {
+    supported: speechSupported,
+    isSpeaking,
+    activeSpeechId,
+    speak,
+    stop: stopSpeaking,
+  } = useSpeech();
   const [autoRead, setAutoRead] = useState(false);
-  const [speechRate, setSpeechRate] = useState<'0.8' | '1.0'>('1.0');
-  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('');
-  const speechSeqRef = useRef(0);
-
-  useEffect(() => {
-    if (!speechSupported) return;
-    const synth = window.speechSynthesis;
-
-    const loadVoices = () => {
-      const allVoices = synth.getVoices();
-      const englishVoices = allVoices.filter((v) => v.lang.toLowerCase().startsWith('en'));
-      const usableVoices = englishVoices.length > 0 ? englishVoices : allVoices;
-      setAvailableVoices(usableVoices);
-      setSelectedVoiceURI((prev) => {
-        if (prev && usableVoices.some((v) => v.voiceURI === prev)) return prev;
-        const preferred =
-          usableVoices.find((v) => v.default) ||
-          usableVoices.find((v) => v.lang.toLowerCase().includes('en-gb') || v.lang.toLowerCase().includes('en-us')) ||
-          usableVoices[0];
-        return preferred?.voiceURI ?? '';
-      });
-    };
-
-    loadVoices();
-    synth.addEventListener?.('voiceschanged', loadVoices);
-    return () => {
-      synth.removeEventListener?.('voiceschanged', loadVoices);
-      synth.cancel();
-    };
-  }, [speechSupported]);
-
-  const stopSpeaking = useCallback(() => {
-    speechSeqRef.current += 1;
-    if (speechSupported) {
-      window.speechSynthesis.cancel();
-    }
-    setIsSpeaking(false);
-  }, [speechSupported]);
-
-  const speakText = useCallback(
-    (text: string) => {
-      if (!speechSupported || !text.trim()) return;
-      const synth = window.speechSynthesis;
-      speechSeqRef.current += 1;
-      const currentSeq = speechSeqRef.current;
-
-      synth.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      const chosenVoice = availableVoices.find((v) => v.voiceURI === selectedVoiceURI);
-      if (chosenVoice) {
-        utterance.voice = chosenVoice;
-        utterance.lang = chosenVoice.lang;
-      } else {
-        utterance.lang = 'en-US';
-      }
-      utterance.rate = Number(speechRate);
-      utterance.pitch = 1.0;
-
-      utterance.onstart = () => {
-        if (speechSeqRef.current === currentSeq) {
-          setIsSpeaking(true);
-        }
-      };
-      utterance.onend = () => {
-        if (speechSeqRef.current === currentSeq) {
-          setIsSpeaking(false);
-        }
-      };
-      utterance.onerror = () => {
-        if (speechSeqRef.current === currentSeq) {
-          setIsSpeaking(false);
-        }
-      };
-
-      synth.speak(utterance);
-    },
-    [availableVoices, selectedVoiceURI, speechRate, speechSupported],
-  );
 
   useEffect(() => {
     setCardQueue(activeVocabulary);
@@ -193,13 +118,15 @@ export function InteractivePracticeDeck({
   }, [activeVocabulary, gradeLevel, stopSpeaking]);
 
   useEffect(() => {
-    if (mode !== 'flashcards') {
-      stopSpeaking();
-    }
+    stopSpeaking();
   }, [mode, stopSpeaking]);
 
   const currentCard = cardQueue[cardIdx];
   const currentCardStrand = strands.find((s) => s.id === currentCard?.strandId);
+  const flashcardSpeechId = currentCard
+    ? `flashcard-${gradeLevel}-${currentCard.term}-${isFlipped ? 'back' : 'front'}`
+    : 'flashcard-none';
+  const isFlashcardSpeaking = isSpeaking && activeSpeechId === flashcardSpeechId;
 
   const activeCardSpeechText = currentCard
     ? isFlipped
@@ -210,24 +137,31 @@ export function InteractivePracticeDeck({
     : '';
 
   useEffect(() => {
-    if (!speechSupported || mode !== 'flashcards' || !currentCard) return;
+    if (!speechSupported || mode !== 'flashcards' || flashcardView !== 'single' || !currentCard) return;
     if (autoRead) {
-      speakText(activeCardSpeechText);
+      speak(activeCardSpeechText, flashcardSpeechId);
       return () => {
-        speechSeqRef.current += 1;
-        window.speechSynthesis.cancel();
-        setIsSpeaking(false);
+        stopSpeaking();
       };
     }
-    stopSpeaking();
     return undefined;
-  }, [autoRead, mode, currentCard, activeCardSpeechText, speechSupported, speakText, stopSpeaking]);
+  }, [
+    autoRead,
+    mode,
+    flashcardView,
+    currentCard,
+    activeCardSpeechText,
+    flashcardSpeechId,
+    speechSupported,
+    speak,
+    stopSpeaking,
+  ]);
 
   const handleToggleSpeak = () => {
-    if (isSpeaking) {
+    if (isFlashcardSpeaking) {
       stopSpeaking();
     } else if (activeCardSpeechText) {
-      speakText(activeCardSpeechText);
+      speak(activeCardSpeechText, flashcardSpeechId);
     }
   };
 
@@ -562,12 +496,12 @@ export function InteractivePracticeDeck({
                     type="button"
                     onClick={handleToggleSpeak}
                     className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      isSpeaking
+                      isFlashcardSpeaking
                         ? 'bg-[#1E3A6D] text-white hover:bg-[#162C54]'
                         : 'border border-[#1E3A6D]/30 bg-white text-[#1E3A6D] hover:bg-[#1E3A6D]/5'
                     }`}
                   >
-                    {isSpeaking ? (
+                    {isFlashcardSpeaking ? (
                       <>
                         <Square className="h-3.5 w-3.5 fill-current" />
                         <span>Stop Reading</span>
@@ -615,43 +549,9 @@ export function InteractivePracticeDeck({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setSpeechRate('0.8')}
-                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      speechRate === '0.8' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    0.8x Slow
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSpeechRate('1.0')}
-                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      speechRate === '1.0' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    1.0x Normal
-                  </button>
-                </div>
-
-                {availableVoices.length > 1 && (
-                  <select
-                    aria-label="Select browser reading voice"
-                    value={selectedVoiceURI}
-                    onChange={(e) => setSelectedVoiceURI(e.target.value)}
-                    className="h-[34px] max-w-[190px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:border-[#1E3A6D] focus:outline-none"
-                  >
-                    {availableVoices.map((voice) => (
-                      <option key={voice.voiceURI} value={voice.voiceURI}>
-                        {voice.name} ({voice.lang})
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
+              <span className="text-[11px] font-medium text-slate-500">
+                Change reading speed or browser voice in the Voice Reader bar above
+              </span>
             </div>
           ) : (
             <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-500">
@@ -800,24 +700,18 @@ export function InteractivePracticeDeck({
                         {mastered ? ' · Mastered' : ''}
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {speechSupported && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              speakText(
-                                flipped
-                                  ? `${item.term}. ${item.meaning}`
-                                  : pictureQuiz
-                                    ? item.meaning
-                                    : `${item.term}. ${item.meaning}`,
-                              )
-                            }
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-[#1E3A6D] hover:bg-slate-100 whitespace-nowrap shrink-0"
-                          >
-                            <Volume2 className="h-3 w-3" />
-                            <span>Listen</span>
-                          </button>
-                        )}
+                        <SpeakButton
+                          compact
+                          speechId={`flashcard-grid-${gradeLevel}-${item.term}`}
+                          label="Listen"
+                          text={
+                            flipped
+                              ? `${item.term}. ${item.meaning}`
+                              : pictureQuiz
+                                ? item.meaning
+                                : `${item.term}. ${item.meaning}`
+                          }
+                        />
                         <button
                           type="button"
                           onClick={() => {
@@ -891,32 +785,43 @@ export function InteractivePracticeDeck({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-              {/* Left column: Terms */}
+              {/* Left column: Pictorial Terms */}
               <div className="space-y-2.5">
-                <div className="text-xs font-semibold text-slate-500">1. Choose a Term</div>
+                <div className="text-xs font-semibold text-slate-500">1. Choose a Pictorial Term</div>
                 {matchRoundTerms.map((item) => {
                   const isMatched = matchedPairs.includes(item.term);
                   const isSelected = selectedTerm === item.term;
                   const isWrong = matchWrongPair?.term === item.term;
                   return (
-                    <button
-                      key={`term-${item.term}`}
-                      type="button"
-                      disabled={isMatched}
-                      onClick={() => setSelectedTerm(isSelected ? null : item.term)}
-                      className={`flex w-full min-h-[52px] items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left text-sm font-semibold transition-colors ${
-                        isMatched
-                          ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800'
-                          : isWrong
-                          ? 'border-red-300 bg-red-50 text-red-800'
-                          : isSelected
-                          ? 'border-[#1E3A6D] bg-[#1E3A6D] text-white'
-                          : 'border-slate-200 bg-white text-slate-900 hover:border-slate-300 hover:bg-slate-50'
-                      }`}
-                    >
-                      <span>{item.term}</span>
-                      {isMatched && <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />}
-                    </button>
+                    <div key={`term-${item.term}`} className="flex items-stretch gap-2">
+                      <button
+                        type="button"
+                        disabled={isMatched}
+                        onClick={() => setSelectedTerm(isSelected ? null : item.term)}
+                        className={`flex flex-1 min-h-[68px] items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm font-semibold transition-colors ${
+                          isMatched
+                            ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800'
+                            : isWrong
+                            ? 'border-red-300 bg-red-50 text-red-800'
+                            : isSelected
+                            ? 'border-[#1E3A6D] bg-[#1E3A6D] text-white'
+                            : 'border-slate-200 bg-white text-slate-900 hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <FlashcardIllustration term={item.term} size="thumb" />
+                          <span className="truncate">{item.term}</span>
+                        </div>
+                        {isMatched && <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />}
+                      </button>
+                      <SpeakButton
+                        compact
+                        speechId={`match-term-${gradeLevel}-${item.term}`}
+                        label="Listen"
+                        text={item.term}
+                        className="self-center"
+                      />
+                    </div>
                   );
                 })}
               </div>
@@ -928,24 +833,32 @@ export function InteractivePracticeDeck({
                   const isMatched = matchedPairs.includes(item.term);
                   const isWrong = matchWrongPair?.meaningTerm === item.term;
                   return (
-                    <button
-                      key={`meaning-${item.term}`}
-                      type="button"
-                      disabled={isMatched || !selectedTerm}
-                      onClick={() => handlePickMeaning(item)}
-                      className={`flex w-full min-h-[52px] items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left text-xs leading-relaxed transition-colors ${
-                        isMatched
-                          ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800'
-                          : isWrong
-                          ? 'border-red-300 bg-red-50 text-red-800'
-                          : selectedTerm
-                          ? 'border-slate-300 bg-white text-slate-800 hover:border-[#1E3A6D] hover:bg-slate-50'
-                          : 'border-slate-200 bg-slate-50/60 text-slate-600'
-                      }`}
-                    >
-                      <span>{item.meaning}</span>
-                      {isMatched && <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />}
-                    </button>
+                    <div key={`meaning-${item.term}`} className="flex items-stretch gap-2">
+                      <button
+                        type="button"
+                        disabled={isMatched || !selectedTerm}
+                        onClick={() => handlePickMeaning(item)}
+                        className={`flex flex-1 min-h-[68px] items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left text-xs leading-relaxed transition-colors ${
+                          isMatched
+                            ? 'border-emerald-200 bg-emerald-50/70 text-emerald-800'
+                            : isWrong
+                            ? 'border-red-300 bg-red-50 text-red-800'
+                            : selectedTerm
+                            ? 'border-slate-300 bg-white text-slate-800 hover:border-[#1E3A6D] hover:bg-slate-50'
+                            : 'border-slate-200 bg-slate-50/60 text-slate-600'
+                        }`}
+                      >
+                        <span>{item.meaning}</span>
+                        {isMatched && <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />}
+                      </button>
+                      <SpeakButton
+                        compact
+                        speechId={`match-meaning-${gradeLevel}-${item.term}`}
+                        label="Listen"
+                        text={item.meaning}
+                        className="self-center"
+                      />
+                    </div>
                   );
                 })}
               </div>
@@ -1012,9 +925,18 @@ export function InteractivePracticeDeck({
                 </span>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-7 text-center">
-                <div className="text-xs font-medium text-slate-500">Where does this belong?</div>
-                <div className="mt-2 text-xl font-bold text-slate-900 sm:text-2xl">{currentSortItem.label}</div>
+              <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-6 text-center space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-medium text-slate-500">Where does this belong?</div>
+                  <SpeakButton
+                    compact
+                    speechId={`sorter-item-${gradeLevel}-${activeSorter.id}-${sorterItemPos}`}
+                    label="Listen"
+                    text={`${activeSorter.instruction}. Item: ${currentSortItem.label}. Choice A: ${activeSorter.leftBucket}. Choice B: ${activeSorter.rightBucket}.`}
+                  />
+                </div>
+                <FlashcardIllustration term={currentSortItem.label} size="stage" />
+                <div className="text-xl font-bold text-slate-900 sm:text-2xl">{currentSortItem.label}</div>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1050,11 +972,19 @@ export function InteractivePracticeDeck({
 
               {sorterFeedback && (
                 <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-4">
-                  <div className="text-xs leading-relaxed text-slate-700">
-                    <strong className={sorterFeedback.correct ? 'text-emerald-700' : 'text-amber-700'}>
-                      {sorterFeedback.correct ? 'Correct! ' : 'Not quite — '}
-                    </strong>
-                    {sorterFeedback.reason}
+                  <div className="flex flex-wrap items-center gap-3 text-xs leading-relaxed text-slate-700">
+                    <div>
+                      <strong className={sorterFeedback.correct ? 'text-emerald-700' : 'text-amber-700'}>
+                        {sorterFeedback.correct ? 'Correct! ' : 'Not quite — '}
+                      </strong>
+                      {sorterFeedback.reason}
+                    </div>
+                    <SpeakButton
+                      compact
+                      speechId={`sorter-fb-${gradeLevel}-${activeSorter.id}-${sorterItemPos}`}
+                      label="Listen"
+                      text={`${sorterFeedback.correct ? 'Correct!' : 'Not quite.'} ${sorterFeedback.reason}`}
+                    />
                   </div>
                   <button
                     type="button"
@@ -1130,12 +1060,22 @@ export function InteractivePracticeDeck({
             </div>
           ) : activeChallengeQ ? (
             <div className="space-y-5">
-              <div className="flex items-center justify-between text-xs text-slate-500">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                 <span>
                   Challenge <strong className="font-mono-tabular text-slate-900">{challengePos + 1}</strong> of{' '}
                   <strong className="font-mono-tabular text-slate-900">{challengeSet.length}</strong>
                 </span>
-                <span>{activeChallengeQ.unitLabel}</span>
+                <div className="flex items-center gap-3">
+                  <span>{activeChallengeQ.unitLabel}</span>
+                  <SpeakButton
+                    compact
+                    speechId={`challenge-q-${activeChallengeQ.id}`}
+                    label="Read Question & Options"
+                    text={`${activeChallengeQ.prompt}. Options: ${activeChallengeQ.options
+                      .map((opt, idx) => `${String.fromCharCode(65 + idx)}, ${opt}`)
+                      .join('. ')}`}
+                  />
+                </div>
               </div>
 
               <div className="text-lg font-semibold leading-snug text-slate-900 text-balance">
@@ -1151,43 +1091,59 @@ export function InteractivePracticeDeck({
                   const isPicked = idx === challengeChoice;
                   const letter = String.fromCharCode(65 + idx);
                   return (
-                    <button
-                      key={`${activeChallengeQ.id}-opt-${idx}`}
-                      type="button"
-                      disabled={answered}
-                      onClick={() => handleAnswerChallenge(idx)}
-                      className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left text-sm transition-colors ${
-                        answered
-                          ? isCorrect
-                            ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-900'
-                            : isPicked
-                            ? 'border-red-300 bg-red-50 text-red-900'
-                            : 'border-slate-200 bg-white text-slate-500'
-                          : 'border-slate-200 bg-white text-slate-800 hover:border-[#1E3A6D] hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono-tabular text-xs font-bold text-slate-500">{letter}.</span>
-                        <span>{opt}</span>
-                      </div>
-                      {answered && isCorrect && <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />}
-                      {answered && isPicked && !isCorrect && <XCircle className="h-4 w-4 text-red-700 shrink-0" />}
-                    </button>
+                    <div key={`${activeChallengeQ.id}-opt-${idx}`} className="flex items-stretch gap-2">
+                      <button
+                        type="button"
+                        disabled={answered}
+                        onClick={() => handleAnswerChallenge(idx)}
+                        className={`flex min-h-[48px] flex-1 items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left text-sm transition-colors ${
+                          answered
+                            ? isCorrect
+                              ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-900'
+                              : isPicked
+                              ? 'border-red-300 bg-red-50 text-red-900'
+                              : 'border-slate-200 bg-white text-slate-500'
+                            : 'border-slate-200 bg-white text-slate-800 hover:border-[#1E3A6D] hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="font-mono-tabular text-xs font-bold text-slate-500">{letter}.</span>
+                          <span>{opt}</span>
+                        </div>
+                        {answered && isCorrect && <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />}
+                        {answered && isPicked && !isCorrect && <XCircle className="h-4 w-4 text-red-700 shrink-0" />}
+                      </button>
+                      <SpeakButton
+                        compact
+                        speechId={`challenge-opt-${activeChallengeQ.id}-${idx}`}
+                        label="Listen"
+                        text={`${letter}. ${opt}`}
+                        className="self-center"
+                      />
+                    </div>
                   );
                 })}
               </div>
 
               {challengeChoice !== null && (
                 <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-4">
-                  <div className="max-w-2xl text-xs leading-relaxed text-slate-700">
-                    <strong
-                      className={
-                        challengeChoice === activeChallengeQ.correctIndex ? 'text-emerald-700' : 'text-amber-700'
-                      }
-                    >
-                      {challengeChoice === activeChallengeQ.correctIndex ? 'Spot on! ' : 'Good try — '}
-                    </strong>
-                    {activeChallengeQ.explanation}
+                  <div className="flex max-w-2xl flex-wrap items-center gap-3 text-xs leading-relaxed text-slate-700">
+                    <div>
+                      <strong
+                        className={
+                          challengeChoice === activeChallengeQ.correctIndex ? 'text-emerald-700' : 'text-amber-700'
+                        }
+                      >
+                        {challengeChoice === activeChallengeQ.correctIndex ? 'Spot on! ' : 'Good try — '}
+                      </strong>
+                      {activeChallengeQ.explanation}
+                    </div>
+                    <SpeakButton
+                      compact
+                      speechId={`challenge-exp-${activeChallengeQ.id}`}
+                      label="Listen"
+                      text={`${challengeChoice === activeChallengeQ.correctIndex ? 'Spot on!' : 'Good try.'} ${activeChallengeQ.explanation}`}
+                    />
                   </div>
                   <button
                     type="button"

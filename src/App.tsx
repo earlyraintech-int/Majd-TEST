@@ -1,10 +1,12 @@
 import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LockOpen, LogIn, LogOut } from 'lucide-react';
 import { AssessmentView } from './components/AssessmentView';
 import { ClassOverviewView } from './components/ClassOverviewView';
 import { RevisionGuideView } from './components/RevisionGuideView';
+import { BrowserVoiceBar } from './components/SpeakButton';
 import { WeaknessAnalyticsView } from './components/WeaknessAnalyticsView';
+import { SpeechProvider, useSpeech } from './context/SpeechContext';
 import { getGradeConfig } from './data/grades';
 import { auth, googleProvider } from './firebase';
 import {
@@ -20,7 +22,9 @@ import { getStudentGradeLevel } from './utils/analytics';
 
 type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class';
 
-export default function App() {
+function AppShell() {
+  const { stop: stopSpeech } = useSpeech();
+  const mainRef = useRef<HTMLElement>(null);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -87,6 +91,10 @@ export default function App() {
 
     return unsubscribe;
   }, [authReady, user, adminMode]);
+
+  useEffect(() => {
+    stopSpeech();
+  }, [activeRoute, activeGrade, isKioskMode, user, stopSpeech]);
 
   if (firestoreError) {
     throw firestoreError;
@@ -425,7 +433,9 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+      <main ref={mainRef} className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+        <BrowserVoiceBar pageRef={mainRef} />
+
         {/* Optional Student Test Station Setup Prompt */}
         {showPinSetup && !isKioskMode && (
           <div className="mb-6 rounded-xl border border-slate-200 bg-white p-5">
@@ -616,5 +626,13 @@ export default function App() {
         </div>
       </footer>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <SpeechProvider>
+      <AppShell />
+    </SpeechProvider>
   );
 }
