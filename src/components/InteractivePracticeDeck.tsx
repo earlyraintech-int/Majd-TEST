@@ -1,32 +1,54 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Delete,
   Eye,
   EyeOff,
   Flame,
   Image as ImageIcon,
   Layers,
   LayoutGrid,
+  Lightbulb,
+  Play,
   Puzzle,
   RotateCcw,
   Shuffle,
   Sparkles,
   Square,
+  Star,
+  Timer,
   Trophy,
   Volume2,
   VolumeX,
+  Wand2,
   XCircle,
 } from 'lucide-react';
 import { useSpeech } from '../context/SpeechContext';
 import { GRADE_SORTER_CHALLENGES, SorterChallenge } from '../data/practiceChallenges';
 import { GradeLevel, Question, StrandId, StrandInfo, VocabularyTerm } from '../types/assessment';
+import {
+  addKidStars,
+  getBeatClockBest,
+  playCelebrationFanfare,
+  playGentleTryAgain,
+  playHappyDing,
+  saveBeatClockBest,
+} from '../utils/kidFeedback';
+import {
+  WordScrambleItem,
+  buildExpandedPracticePool,
+  buildWordScrambleItems,
+  drawNonRepeatingQuestions,
+  scrambleWordLetters,
+  shuffleList,
+} from '../utils/practiceQuestionGenerator';
 import { FlashcardIllustration } from './FlashcardIllustration';
 import { QuestionVisualCard } from './QuestionVisualCard';
 import { SpeakButton } from './SpeakButton';
 
-type PracticeMode = 'flashcards' | 'match' | 'sorter' | 'challenge';
+type PracticeMode = 'flashcards' | 'match' | 'sorter' | 'challenge' | 'beatclock' | 'scramble';
 
 interface InteractivePracticeDeckProps {
   gradeLevel: GradeLevel;
@@ -36,6 +58,7 @@ interface InteractivePracticeDeckProps {
   strands: StrandInfo[];
   effectiveStrandFilter: StrandId | 'all' | 'weak_only';
   weakStrandSet: Set<StrandId>;
+  hideHeader?: boolean;
 }
 
 function shuffleArray<T>(items: T[]): T[] {
@@ -55,6 +78,7 @@ export function InteractivePracticeDeck({
   strands,
   effectiveStrandFilter,
   weakStrandSet,
+  hideHeader = false,
 }: InteractivePracticeDeckProps) {
   const [mode, setMode] = useState<PracticeMode>('flashcards');
 
@@ -87,6 +111,18 @@ export function InteractivePracticeDeck({
     return filtered.length > 0 ? filtered : questions;
   }, [questions, effectiveStrandFilter, weakStrandSet]);
 
+  const expandedPracticeQuestions = useMemo(
+    () =>
+      buildExpandedPracticePool(
+        gradeLevel,
+        activeQuestions,
+        activeVocabulary,
+        effectiveStrandFilter,
+        weakStrandSet,
+      ),
+    [gradeLevel, activeQuestions, activeVocabulary, effectiveStrandFilter, weakStrandSet],
+  );
+
   // -------------------------------------------------------------------------
   // MODE 1: Flashcards Studio State
   // -------------------------------------------------------------------------
@@ -114,11 +150,15 @@ export function InteractivePracticeDeck({
     setIsFlipped(false);
     setMasteredTerms([]);
     setGridFlippedTerms({});
-    stopSpeaking();
+    return () => {
+      stopSpeaking();
+    };
   }, [activeVocabulary, gradeLevel, stopSpeaking]);
 
   useEffect(() => {
-    stopSpeaking();
+    return () => {
+      stopSpeaking();
+    };
   }, [mode, stopSpeaking]);
 
   const currentCard = cardQueue[cardIdx];
@@ -133,12 +173,12 @@ export function InteractivePracticeDeck({
       ? `${currentCard.term}. ${currentCard.meaning}`
       : pictureQuiz
         ? 'What ICT or STEM term does this picture show?'
-        : currentCard.term
+        : `${currentCard.term}. ${currentCard.meaning}`
     : '';
 
   useEffect(() => {
     if (!speechSupported || mode !== 'flashcards' || flashcardView !== 'single' || !currentCard) return;
-    if (autoRead) {
+    if (autoRead && activeCardSpeechText) {
       speak(activeCardSpeechText, flashcardSpeechId);
       return () => {
         stopSpeaking();
@@ -170,17 +210,41 @@ export function InteractivePracticeDeck({
     if (!masteredTerms.includes(currentCard.term)) {
       setMasteredTerms((prev) => [...prev, currentCard.term]);
     }
+    const nextQueue = cardQueue.filter((_, i) => i !== cardIdx);
+    if (nextQueue.length === 0) {
+      addKidStars(3);
+      playCelebrationFanfare();
+    } else {
+      addKidStars(1);
+      playHappyDing();
+    }
+    setCardQueue(nextQueue);
+    setCardIdx((prev) => (nextQueue.length > 0 ? prev % nextQueue.length : 0));
     setIsFlipped(false);
-    setCardIdx((prev) => (prev + 1 < cardQueue.length ? prev + 1 : 0));
   };
 
   const handleReviewCardAgain = () => {
+    if (!currentCard) return;
     setIsFlipped(false);
-    setCardIdx((prev) => (prev + 1 < cardQueue.length ? prev + 1 : 0));
+    if (cardQueue.length <= 1) return;
+    const remaining = cardQueue.filter((_, i) => i !== cardIdx);
+    const insertPos = Math.min(cardIdx + 2, remaining.length);
+    const nextQueue = [
+      ...remaining.slice(0, insertPos),
+      currentCard,
+      ...remaining.slice(insertPos),
+    ];
+    setCardQueue(nextQueue);
+    setCardIdx(cardIdx < remaining.length ? cardIdx : 0);
   };
 
   const handleShuffleDeck = () => {
-    setCardQueue(shuffleArray(activeVocabulary));
+    const remaining = activeVocabulary.filter((v) => !masteredTerms.includes(v.term));
+    const source = remaining.length > 0 ? remaining : activeVocabulary;
+    if (remaining.length === 0) {
+      setMasteredTerms([]);
+    }
+    setCardQueue(shuffleArray(source));
     setCardIdx(0);
     setIsFlipped(false);
   };
@@ -222,12 +286,21 @@ export function InteractivePracticeDeck({
     if (!selectedTerm || matchedPairs.includes(meaningItem.term)) return;
     setMatchAttempts((prev) => prev + 1);
     if (selectedTerm === meaningItem.term) {
-      setMatchedPairs((prev) => [...prev, selectedTerm]);
+      const nextMatched = [...matchedPairs, selectedTerm];
+      setMatchedPairs(nextMatched);
       setMatchStreak((prev) => prev + 1);
       setSelectedTerm(null);
       setMatchWrongPair(null);
+      if (nextMatched.length === matchRoundTerms.length && matchRoundTerms.length > 0) {
+        addKidStars(3);
+        playCelebrationFanfare();
+      } else {
+        addKidStars(1);
+        playHappyDing();
+      }
     } else {
       setMatchStreak(0);
+      playGentleTryAgain();
       setMatchWrongPair({ term: selectedTerm, meaningTerm: meaningItem.term });
       window.setTimeout(() => {
         setMatchWrongPair(null);
@@ -275,6 +348,10 @@ export function InteractivePracticeDeck({
     const isCorrect = currentSortItem.bucket === bucket;
     if (isCorrect) {
       setSorterScore((prev) => prev + 1);
+      addKidStars(1);
+      playHappyDing();
+    } else {
+      playGentleTryAgain();
     }
     setSorterFeedback({
       correct: isCorrect,
@@ -284,12 +361,17 @@ export function InteractivePracticeDeck({
   };
 
   const handleNextSorterItem = () => {
+    const nextPos = sorterItemPos + 1;
     setSorterFeedback(null);
-    setSorterItemPos((prev) => prev + 1);
+    setSorterItemPos(nextPos);
+    if (nextPos >= sorterItems.length) {
+      addKidStars(2);
+      playCelebrationFanfare();
+    }
   };
 
   // -------------------------------------------------------------------------
-  // MODE 4: Rapid-Fire Quick Challenge State
+  // MODE 4: Rapid-Fire Quick Challenge State (Non-Repeating Expanded Pool)
   // -------------------------------------------------------------------------
   const [challengeSet, setChallengeSet] = useState<Question[]>([]);
   const [challengePos, setChallengePos] = useState(0);
@@ -297,9 +379,11 @@ export function InteractivePracticeDeck({
   const [challengeCorrectCount, setChallengeCorrectCount] = useState(0);
   const [challengeStreak, setChallengeStreak] = useState(0);
   const [challengeBestStreak, setChallengeBestStreak] = useState(0);
+  const prevChallengeIdsRef = useRef<string[]>([]);
 
   const startNewChallengeRound = (source: Question[]) => {
-    const picked = shuffleArray(source).slice(0, Math.min(8, source.length));
+    const picked = drawNonRepeatingQuestions(gradeLevel, source, 8, prevChallengeIdsRef.current);
+    prevChallengeIdsRef.current = picked.map((q) => q.id);
     setChallengeSet(picked);
     setChallengePos(0);
     setChallengeChoice(null);
@@ -308,9 +392,9 @@ export function InteractivePracticeDeck({
   };
 
   useEffect(() => {
-    startNewChallengeRound(activeQuestions);
+    startNewChallengeRound(expandedPracticeQuestions);
     setChallengeBestStreak(0);
-  }, [activeQuestions, gradeLevel]);
+  }, [expandedPracticeQuestions, gradeLevel]);
 
   const activeChallengeQ = challengeSet[challengePos];
   const challengeFinished = challengeSet.length > 0 && challengePos >= challengeSet.length;
@@ -325,70 +409,407 @@ export function InteractivePracticeDeck({
         setChallengeBestStreak((best) => Math.max(best, next));
         return next;
       });
+      addKidStars(1);
+      playHappyDing();
     } else {
       setChallengeStreak(0);
+      playGentleTryAgain();
     }
   };
 
   const handleNextChallengeQ = () => {
+    const nextPos = challengePos + 1;
     setChallengeChoice(null);
-    setChallengePos((prev) => prev + 1);
+    setChallengePos(nextPos);
+    if (nextPos >= challengeSet.length) {
+      addKidStars(2);
+      playCelebrationFanfare();
+    }
   };
+
+  // -------------------------------------------------------------------------
+  // MODE 5: Timed "Beat the Clock" 60-Second Bonus Round State
+  // -------------------------------------------------------------------------
+  const [clockPhase, setClockPhase] = useState<'ready' | 'playing' | 'finished'>('ready');
+  const [clockSecondsLeft, setClockSecondsLeft] = useState(60);
+  const [clockQueue, setClockQueue] = useState<Question[]>([]);
+  const [clockPos, setClockPos] = useState(0);
+  const [clockChoice, setClockChoice] = useState<number | null>(null);
+  const [clockScore, setClockScore] = useState(0);
+  const [clockAnsweredCount, setClockAnsweredCount] = useState(0);
+  const [clockStreak, setClockStreak] = useState(0);
+  const [clockBestScore, setClockBestScore] = useState(() => getBeatClockBest(gradeLevel));
+  const [clockIsNewBest, setClockIsNewBest] = useState(false);
+  const [clockBonusAwarded, setClockBonusAwarded] = useState(0);
+  const clockAdvanceTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setClockPhase('ready');
+    setClockSecondsLeft(60);
+    setClockChoice(null);
+    setClockScore(0);
+    setClockAnsweredCount(0);
+    setClockStreak(0);
+    setClockBestScore(getBeatClockBest(gradeLevel));
+    setClockIsNewBest(false);
+    setClockBonusAwarded(0);
+    if (clockAdvanceTimerRef.current !== null) {
+      window.clearTimeout(clockAdvanceTimerRef.current);
+      clockAdvanceTimerRef.current = null;
+    }
+  }, [gradeLevel, expandedPracticeQuestions]);
+
+  useEffect(() => {
+    if (mode !== 'beatclock' && clockPhase === 'playing') {
+      setClockPhase('ready');
+      setClockSecondsLeft(60);
+      setClockChoice(null);
+      if (clockAdvanceTimerRef.current !== null) {
+        window.clearTimeout(clockAdvanceTimerRef.current);
+        clockAdvanceTimerRef.current = null;
+      }
+    }
+  }, [mode, clockPhase]);
+
+  useEffect(() => {
+    if (clockPhase !== 'playing') return undefined;
+    const intervalId = window.setInterval(() => {
+      setClockSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [clockPhase]);
+
+  useEffect(() => {
+    if (clockPhase !== 'playing' || clockSecondsLeft > 0) return;
+    if (clockAdvanceTimerRef.current !== null) {
+      window.clearTimeout(clockAdvanceTimerRef.current);
+      clockAdvanceTimerRef.current = null;
+    }
+    const prevBest = getBeatClockBest(gradeLevel);
+    const beatPrev = clockScore > prevBest && clockScore > 0;
+    const nextBest = saveBeatClockBest(gradeLevel, clockScore);
+    const bonus = beatPrev ? 3 : clockScore >= 3 ? 2 : clockScore > 0 ? 1 : 0;
+    if (bonus > 0) {
+      addKidStars(bonus);
+    }
+    if (clockScore > 0) {
+      playCelebrationFanfare();
+    } else {
+      playGentleTryAgain();
+    }
+    setClockBestScore(nextBest);
+    setClockIsNewBest(beatPrev);
+    setClockBonusAwarded(bonus);
+    setClockPhase('finished');
+  }, [clockPhase, clockSecondsLeft, clockScore, gradeLevel]);
+
+  useEffect(() => {
+    return () => {
+      if (clockAdvanceTimerRef.current !== null) {
+        window.clearTimeout(clockAdvanceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const startBeatClockRound = () => {
+    if (clockAdvanceTimerRef.current !== null) {
+      window.clearTimeout(clockAdvanceTimerRef.current);
+      clockAdvanceTimerRef.current = null;
+    }
+    const drawn = drawNonRepeatingQuestions(
+      gradeLevel,
+      expandedPracticeQuestions,
+      Math.min(24, expandedPracticeQuestions.length),
+    );
+    setClockQueue(drawn);
+    setClockPos(0);
+    setClockChoice(null);
+    setClockScore(0);
+    setClockAnsweredCount(0);
+    setClockStreak(0);
+    setClockSecondsLeft(60);
+    setClockIsNewBest(false);
+    setClockBonusAwarded(0);
+    setClockPhase('playing');
+  };
+
+  const activeClockQ = clockQueue[clockPos];
+
+  const handleAnswerBeatClock = (optIdx: number) => {
+    if (clockPhase !== 'playing' || !activeClockQ || clockChoice !== null) return;
+    setClockChoice(optIdx);
+    setClockAnsweredCount((prev) => prev + 1);
+    if (optIdx === activeClockQ.correctIndex) {
+      setClockScore((prev) => prev + 1);
+      setClockStreak((prev) => prev + 1);
+      addKidStars(1);
+      playHappyDing();
+    } else {
+      setClockStreak(0);
+      playGentleTryAgain();
+    }
+
+    clockAdvanceTimerRef.current = window.setTimeout(() => {
+      setClockChoice(null);
+      setClockPos((prev) => {
+        const nextPos = prev + 1;
+        if (nextPos >= clockQueue.length) {
+          setClockQueue(
+            drawNonRepeatingQuestions(
+              gradeLevel,
+              expandedPracticeQuestions,
+              Math.min(24, expandedPracticeQuestions.length),
+            ),
+          );
+          return 0;
+        }
+        return nextPos;
+      });
+    }, 420);
+  };
+
+  // -------------------------------------------------------------------------
+  // MODE 6: Word Scramble State
+  // -------------------------------------------------------------------------
+  const scramblePool = useMemo(
+    () => buildWordScrambleItems(activeVocabulary, strands),
+    [activeVocabulary, strands],
+  );
+  const [scrambleRound, setScrambleRound] = useState<WordScrambleItem[]>([]);
+  const [scramblePos, setScramblePos] = useState(0);
+  const [scrambledTiles, setScrambledTiles] = useState<string[]>([]);
+  const [pickedTileIndices, setPickedTileIndices] = useState<number[]>([]);
+  const [scrambleSolved, setScrambleSolved] = useState(false);
+  const [scrambleWrong, setScrambleWrong] = useState(false);
+  const [scrambleCorrectCount, setScrambleCorrectCount] = useState(0);
+  const prevScrambleWordsRef = useRef<string[]>([]);
+
+  const loadScrambleWord = (item?: WordScrambleItem) => {
+    if (!item) {
+      setScrambledTiles([]);
+      setPickedTileIndices([]);
+      setScrambleSolved(false);
+      setScrambleWrong(false);
+      return;
+    }
+    setScrambledTiles(scrambleWordLetters(item.word));
+    setPickedTileIndices([]);
+    setScrambleSolved(false);
+    setScrambleWrong(false);
+  };
+
+  const startNewScrambleRound = (pool: WordScrambleItem[]) => {
+    const unseen = pool.filter((item) => !prevScrambleWordsRef.current.includes(item.word));
+    const source = unseen.length >= Math.min(6, pool.length) ? unseen : pool;
+    const picked = shuffleList(source).slice(0, Math.min(6, source.length));
+    prevScrambleWordsRef.current = picked.map((p) => p.word);
+    setScrambleRound(picked);
+    setScramblePos(0);
+    setScrambleCorrectCount(0);
+    loadScrambleWord(picked[0]);
+  };
+
+  useEffect(() => {
+    startNewScrambleRound(scramblePool);
+  }, [scramblePool, gradeLevel]);
+
+  const activeScrambleItem = scrambleRound[scramblePos];
+  const scrambleFinished = scrambleRound.length > 0 && scramblePos >= scrambleRound.length;
+
+  const evaluatePickedLetters = (nextPicked: number[]) => {
+    if (!activeScrambleItem) return;
+    if (nextPicked.length === activeScrambleItem.word.length) {
+      const formed = nextPicked.map((idx) => scrambledTiles[idx]).join('');
+      if (formed === activeScrambleItem.word) {
+        setScrambleSolved(true);
+        setScrambleWrong(false);
+        setScrambleCorrectCount((prev) => prev + 1);
+        addKidStars(1);
+        playHappyDing();
+      } else {
+        setScrambleWrong(true);
+        playGentleTryAgain();
+      }
+    } else {
+      setScrambleWrong(false);
+    }
+  };
+
+  const handlePickScrambleTile = (tileIdx: number) => {
+    if (!activeScrambleItem || scrambleSolved || pickedTileIndices.includes(tileIdx)) return;
+    if (pickedTileIndices.length >= activeScrambleItem.word.length) return;
+    const nextPicked = [...pickedTileIndices, tileIdx];
+    setPickedTileIndices(nextPicked);
+    evaluatePickedLetters(nextPicked);
+  };
+
+  const handleRemoveScrambleSlot = (slotIdx: number) => {
+    if (scrambleSolved) return;
+    const nextPicked = pickedTileIndices.filter((_, i) => i !== slotIdx);
+    setPickedTileIndices(nextPicked);
+    setScrambleWrong(false);
+  };
+
+  const handleHintScramble = () => {
+    if (!activeScrambleItem || scrambleSolved) return;
+    // Keep only matching prefix letters, then place the next correct letter
+    let validPrefixLen = 0;
+    while (
+      validPrefixLen < pickedTileIndices.length &&
+      scrambledTiles[pickedTileIndices[validPrefixLen]] === activeScrambleItem.word[validPrefixLen]
+    ) {
+      validPrefixLen += 1;
+    }
+    const basePicked = pickedTileIndices.slice(0, validPrefixLen);
+    const neededChar = activeScrambleItem.word[validPrefixLen];
+    const matchingTileIdx = scrambledTiles.findIndex(
+      (ch, idx) => ch === neededChar && !basePicked.includes(idx),
+    );
+    if (matchingTileIdx === -1) return;
+    const nextPicked = [...basePicked, matchingTileIdx];
+    setPickedTileIndices(nextPicked);
+    evaluatePickedLetters(nextPicked);
+  };
+
+  const handleNextScrambleWord = () => {
+    const nextPos = scramblePos + 1;
+    setScramblePos(nextPos);
+    if (nextPos >= scrambleRound.length) {
+      addKidStars(2);
+      playCelebrationFanfare();
+    } else {
+      loadScrambleWord(scrambleRound[nextPos]);
+    }
+  };
+
+  useEffect(() => {
+    if (mode !== 'scramble' || scrambleFinished || !activeScrambleItem) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+
+      if (e.key === 'Enter' && scrambleSolved) {
+        e.preventDefault();
+        handleNextScrambleWord();
+        return;
+      }
+      if (e.key === 'Backspace' && !scrambleSolved && pickedTileIndices.length > 0) {
+        e.preventDefault();
+        handleRemoveScrambleSlot(pickedTileIndices.length - 1);
+        return;
+      }
+      if (/^[a-zA-Z]$/.test(e.key) && !scrambleSolved) {
+        const ch = e.key.toUpperCase();
+        const availableIdx = scrambledTiles.findIndex(
+          (tileChar, idx) => tileChar === ch && !pickedTileIndices.includes(idx),
+        );
+        if (availableIdx !== -1) {
+          e.preventDefault();
+          handlePickScrambleTile(availableIdx);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   return (
     <div className="space-y-6">
       {/* Mode Switcher & Activity Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900">
-            {gradeLabel} Interactive Practice & Classroom Games
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-600">
-            Hands-on activities for class participation or independent study—instant feedback without affecting saved
-            exam scores.
-          </p>
-        </div>
+      <div
+        className={
+          hideHeader
+            ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6'
+            : 'flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5'
+        }
+      >
+        {!hideHeader && (
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              {gradeLabel} Interactive Practice & Classroom Games
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Hands-on activities for class participation or independent study—instant feedback without affecting saved
+              exam scores.
+            </p>
+          </div>
+        )}
 
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+        <div className={hideHeader ? 'contents' : 'flex flex-wrap items-center gap-2'}>
           <button
             type="button"
             onClick={() => setMode('flashcards')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              mode === 'flashcards' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'flashcards'
+                ? 'border-[#0284C7] bg-[#0284C7] text-white'
+                : 'border-sky-200 bg-sky-50 text-sky-900 hover:border-sky-400 hover:bg-sky-100'
             }`}
           >
-            <Layers className="h-3.5 w-3.5" />
+            <Layers className="h-4 w-4 shrink-0" />
             <span>Flashcards</span>
           </button>
           <button
             type="button"
             onClick={() => setMode('match')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              mode === 'match' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'match'
+                ? 'border-[#059669] bg-[#059669] text-white'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:border-emerald-400 hover:bg-emerald-100'
             }`}
           >
-            <Puzzle className="h-3.5 w-3.5" />
+            <Puzzle className="h-4 w-4 shrink-0" />
             <span>Term Match</span>
           </button>
           <button
             type="button"
             onClick={() => setMode('sorter')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              mode === 'sorter' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'sorter'
+                ? 'border-[#D97706] bg-[#D97706] text-white'
+                : 'border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400 hover:bg-amber-100'
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Sparkles className="h-4 w-4 shrink-0" />
             <span>Category Sorter</span>
           </button>
           <button
             type="button"
             onClick={() => setMode('challenge')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              mode === 'challenge' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'challenge'
+                ? 'border-[#E11D48] bg-[#E11D48] text-white'
+                : 'border-rose-200 bg-rose-50 text-rose-900 hover:border-rose-400 hover:bg-rose-100'
             }`}
           >
-            <Flame className="h-3.5 w-3.5" />
+            <Flame className="h-4 w-4 shrink-0" />
             <span>Quick Challenge</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('beatclock')}
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'beatclock'
+                ? 'border-[#4F46E5] bg-[#4F46E5] text-white'
+                : 'border-indigo-200 bg-indigo-50 text-indigo-900 hover:border-indigo-400 hover:bg-indigo-100'
+            }`}
+          >
+            <Timer className="h-4 w-4 shrink-0" />
+            <span>Beat the Clock</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('scramble')}
+            className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              mode === 'scramble'
+                ? 'border-[#0D9488] bg-[#0D9488] text-white'
+                : 'border-teal-200 bg-teal-50 text-teal-900 hover:border-teal-400 hover:bg-teal-100'
+            }`}
+          >
+            <Wand2 className="h-4 w-4 shrink-0" />
+            <span>Word Scramble</span>
           </button>
         </div>
       </div>
@@ -396,19 +817,24 @@ export function InteractivePracticeDeck({
       {/* ================================================================= */}
       {/* MODE 1: PICTORIAL FLIP-CARD VOCABULARY STUDIO                     */}
       {/* ================================================================= */}
-      {mode === 'flashcards' && currentCard && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+      {mode === 'flashcards' && activeVocabulary.length > 0 && (
+        <div className="rounded-xl border border-sky-200 bg-white p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
             <div className="text-xs font-medium text-slate-600">
               {flashcardView === 'single' ? (
-                <>
-                  Card <span className="font-mono-tabular font-semibold text-slate-900">{cardIdx + 1}</span> of{' '}
-                  <span className="font-mono-tabular font-semibold text-slate-900">{cardQueue.length}</span>
-                  {' · '}
-                </>
+                currentCard ? (
+                  <>
+                    Remaining Card{' '}
+                    <span className="font-mono-tabular font-semibold text-slate-900">{cardIdx + 1}</span> of{' '}
+                    <span className="font-mono-tabular font-semibold text-slate-900">{cardQueue.length}</span>
+                    {' · '}
+                  </>
+                ) : (
+                  <>Deck Complete · </>
+                )
               ) : (
                 <>
-                  Showing <span className="font-mono-tabular font-semibold text-slate-900">{cardQueue.length}</span>{' '}
+                  Showing <span className="font-mono-tabular font-semibold text-slate-900">{activeVocabulary.length}</span>{' '}
                   pictorial cards ·{' '}
                 </>
               )}
@@ -509,7 +935,7 @@ export function InteractivePracticeDeck({
                     ) : (
                       <>
                         <Volume2 className="h-3.5 w-3.5" />
-                        <span>{isFlipped ? 'Read Meaning' : pictureQuiz ? 'Read Clue' : 'Read Term'}</span>
+                        <span>{isFlipped ? 'Read Meaning' : pictureQuiz ? 'Read Clue' : 'Read Card'}</span>
                       </>
                     )}
                   </button>
@@ -560,101 +986,142 @@ export function InteractivePracticeDeck({
           )}
 
           {flashcardView === 'single' ? (
-            <>
-              {/* Tactile Pictorial Flashcard Stage */}
-              <button
-                type="button"
-                onClick={() => setIsFlipped((prev) => !prev)}
-                className={`w-full min-h-[300px] rounded-xl border p-6 sm:p-8 text-center transition-colors flex flex-col items-center justify-center gap-4 ${
-                  isFlipped
-                    ? 'border-[#1E3A6D]/40 bg-[#F8FAFC]'
-                    : 'border-slate-200 bg-white hover:border-slate-300'
-                }`}
-              >
-                <div className="text-xs font-semibold text-slate-500">
-                  {isFlipped
-                    ? 'Definition / Meaning'
-                    : pictureQuiz
-                      ? 'Picture Clue · Name This Term'
-                      : 'Pictorial Key Term'}{' '}
-                  · {currentCardStrand?.shortTitle ?? gradeLabel}
-                </div>
+            currentCard ? (
+              <>
+                {/* Tactile Pictorial Flashcard Stage */}
+                <div
+                  className={`w-full overflow-hidden rounded-xl border transition-colors ${
+                    isFlipped
+                      ? 'border-emerald-300 bg-emerald-50/50'
+                      : 'border-sky-200 bg-white'
+                  }`}
+                >
+                  <div
+                    className={`flex items-center justify-between gap-3 border-b px-5 py-3 ${
+                      isFlipped ? 'border-emerald-200 bg-emerald-50' : 'border-sky-100 bg-sky-50'
+                    }`}
+                  >
+                    <div className={`text-xs font-semibold ${isFlipped ? 'text-emerald-900' : 'text-sky-900'}`}>
+                      {isFlipped
+                        ? 'Answer & Meaning'
+                        : pictureQuiz
+                          ? 'Picture Clue · Guess the Term'
+                          : 'Pictorial Key Term'}{' '}
+                      · {currentCardStrand?.shortTitle ?? gradeLabel}
+                    </div>
+                    <SpeakButton
+                      compact
+                      speechId={flashcardSpeechId}
+                      label={isFlipped ? 'Listen to Meaning' : pictureQuiz ? 'Listen to Clue' : 'Listen'}
+                      text={activeCardSpeechText}
+                    />
+                  </div>
 
-                {!isFlipped ? (
-                  <div className="flex w-full flex-col items-center gap-4">
-                    <FlashcardIllustration term={currentCard.term} size="stage" />
-                    {pictureQuiz ? (
-                      <div className="text-lg font-semibold text-[#1E3A6D] sm:text-xl text-balance">
-                        What ICT or STEM term does this picture show?
+                  <button
+                    type="button"
+                    onClick={() => setIsFlipped((prev) => !prev)}
+                    className="w-full min-h-[260px] p-6 sm:p-8 text-center flex flex-col items-center justify-center gap-4 hover:bg-slate-50/40 rounded-b-xl"
+                  >
+                    {!isFlipped ? (
+                      <div className="flex w-full flex-col items-center gap-4">
+                        <FlashcardIllustration term={currentCard.term} size="stage" />
+                        {pictureQuiz ? (
+                          <div className="text-lg font-semibold text-[#1E3A6D] sm:text-xl text-balance">
+                            What ICT or STEM term does this picture show?
+                          </div>
+                        ) : (
+                          <div className="text-2xl font-bold tracking-tight text-[#1E3A6D] sm:text-3xl text-balance">
+                            {currentCard.term}
+                          </div>
+                        )}
                       </div>
                     ) : (
-                      <div className="text-2xl font-bold tracking-tight text-[#1E3A6D] sm:text-3xl text-balance">
-                        {currentCard.term}
+                      <div className="flex w-full max-w-2xl flex-col items-center gap-4 sm:flex-row sm:text-left">
+                        <FlashcardIllustration term={currentCard.term} size="mini" />
+                        <div className="space-y-1.5">
+                          <div className="text-lg font-bold text-[#1E3A6D]">{currentCard.term}</div>
+                          <p className="text-base font-medium leading-relaxed text-slate-900 sm:text-lg text-balance">
+                            {currentCard.meaning}
+                          </p>
+                        </div>
                       </div>
                     )}
-                  </div>
-                ) : (
-                  <div className="flex w-full max-w-2xl flex-col items-center gap-4 sm:flex-row sm:text-left">
-                    <FlashcardIllustration term={currentCard.term} size="mini" />
-                    <div className="space-y-1.5">
-                      <div className="text-lg font-bold text-[#1E3A6D]">{currentCard.term}</div>
-                      <p className="text-base font-medium leading-relaxed text-slate-900 sm:text-lg text-balance">
-                        {currentCard.meaning}
-                      </p>
+
+                    <div className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>
+                        {isFlipped
+                          ? 'Tap card to return to picture'
+                          : pictureQuiz
+                            ? 'Tap card to check answer & meaning'
+                            : 'Tap card to reveal meaning'}
+                      </span>
                     </div>
-                  </div>
-                )}
-
-                <div className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>
-                    {isFlipped
-                      ? 'Tap card to return to picture'
-                      : pictureQuiz
-                        ? 'Tap card to check answer & meaning'
-                        : 'Tap card to reveal meaning'}
-                  </span>
-                </div>
-              </button>
-
-              {/* Controls */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsFlipped(false);
-                    setCardIdx((prev) => (prev > 0 ? prev - 1 : cardQueue.length - 1));
-                  }}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>Previous</span>
-                </button>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleReviewCardAgain}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 whitespace-nowrap shrink-0"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Practice Again</span>
                   </button>
+                </div>
+
+                {/* Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <button
                     type="button"
-                    onClick={handleMarkCardGotIt}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#2E8B57] px-4 py-2 text-xs font-semibold text-white hover:bg-[#236E44] whitespace-nowrap shrink-0"
+                    onClick={() => {
+                      setIsFlipped(false);
+                      setCardIdx((prev) => (prev > 0 ? prev - 1 : cardQueue.length - 1));
+                    }}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Got It! Next Card</span>
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>Previous</span>
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleReviewCardAgain}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 whitespace-nowrap shrink-0"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Practice Again</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleMarkCardGotIt}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#2E8B57] px-4 py-2 text-xs font-semibold text-white hover:bg-[#236E44] whitespace-nowrap shrink-0"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Got It! Next Card</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 py-10 px-6 text-center space-y-3">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-400 text-amber-950">
+                  <Trophy className="h-7 w-7" />
+                </div>
+                <div className="text-xl font-bold text-slate-900">
+                  Yay! All {activeVocabulary.length} {gradeLabel} Terms Mastered!
+                </div>
+                <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-700">
+                  <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                  <span>+3 Bonus Stars Earned!</span>
+                </p>
+                <div>
+                  <button
+                    type="button"
+                    onClick={handleResetDeck}
+                    className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0284C7] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0369A1]"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>Play Full Deck Again</span>
                   </button>
                 </div>
               </div>
-            </>
+            )
           ) : (
             /* Pictorial Flashcards Grid Gallery */
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {cardQueue.map((item, idx) => {
+              {activeVocabulary.map((item) => {
                 const flipped = Boolean(gridFlippedTerms[item.term]);
                 const mastered = masteredTerms.includes(item.term);
                 const itemStrand = strands.find((s) => s.id === item.strandId);
@@ -715,7 +1182,14 @@ export function InteractivePracticeDeck({
                         <button
                           type="button"
                           onClick={() => {
-                            setCardIdx(idx);
+                            const existingIdx = cardQueue.findIndex((c) => c.term === item.term);
+                            if (existingIdx >= 0) {
+                              setCardIdx(existingIdx);
+                            } else {
+                              setMasteredTerms((prev) => prev.filter((t) => t !== item.term));
+                              setCardQueue((prev) => [item, ...prev]);
+                              setCardIdx(0);
+                            }
                             setIsFlipped(false);
                             setFlashcardView('single');
                           }}
@@ -737,12 +1211,12 @@ export function InteractivePracticeDeck({
       {/* MODE 2: TERM MATCH PAIRS CHALLENGE                                */}
       {/* ================================================================= */}
       {mode === 'match' && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        <div className="rounded-xl border border-emerald-200 bg-white p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-100 pb-4">
             <div>
-              <h3 className="text-base font-semibold text-slate-900">Match Each Term to Its Meaning</h3>
+              <h3 className="text-base font-semibold text-slate-900">Match Each Picture Term to Its Meaning</h3>
               <p className="mt-0.5 text-xs text-slate-600">
-                Tap a term on the left, then tap its matching definition on the right.
+                Tap a picture term on the left, then tap its matching meaning on the right to earn stars.
               </p>
             </div>
             <div className="flex items-center gap-4 text-xs">
@@ -758,7 +1232,7 @@ export function InteractivePracticeDeck({
               <button
                 type="button"
                 onClick={() => startNewMatchRound(activeVocabulary)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
               >
                 <Shuffle className="h-3.5 w-3.5" />
                 <span>New Round</span>
@@ -767,21 +1241,27 @@ export function InteractivePracticeDeck({
           </div>
 
           {matchedPairs.length === matchRoundTerms.length && matchRoundTerms.length > 0 ? (
-            <div className="py-8 text-center space-y-3">
-              <Trophy className="mx-auto h-9 w-9 text-[#2E8B57]" />
-              <div className="text-lg font-bold text-slate-900">All {matchRoundTerms.length} Pairs Matched!</div>
-              <p className="text-sm text-slate-600">
-                Completed in <span className="font-mono-tabular font-semibold">{matchAttempts}</span> tries. Play
-                another round to practise more {gradeLabel} vocabulary.
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 py-8 px-6 text-center space-y-3">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-400 text-amber-950">
+                <Trophy className="h-7 w-7" />
+              </div>
+              <div className="text-xl font-bold text-slate-900">All {matchRoundTerms.length} Pairs Matched!</div>
+              <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-700">
+                <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                <span>
+                  +3 Bonus Stars · Finished in <span className="font-mono-tabular">{matchAttempts}</span> tries!
+                </span>
               </p>
-              <button
-                type="button"
-                onClick={() => startNewMatchRound(activeVocabulary)}
-                className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2 text-sm font-semibold text-white hover:bg-[#162C54]"
-              >
-                <Shuffle className="h-4 w-4" />
-                <span>Play Next Set</span>
-              </button>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => startNewMatchRound(activeVocabulary)}
+                  className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#059669] px-5 py-2 text-sm font-semibold text-white hover:bg-[#047857]"
+                >
+                  <Shuffle className="h-4 w-4" />
+                  <span>Play Next Set</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -871,8 +1351,8 @@ export function InteractivePracticeDeck({
       {/* MODE 3: CATEGORY SORTER MINI-GAME                                 */}
       {/* ================================================================= */}
       {mode === 'sorter' && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        <div className="rounded-xl border border-amber-200 bg-white p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-100 pb-4">
             <div>
               <h3 className="text-base font-semibold text-slate-900">{activeSorter.title}</h3>
               <p className="mt-0.5 text-xs text-slate-600">{activeSorter.instruction}</p>
@@ -883,10 +1363,10 @@ export function InteractivePracticeDeck({
                   key={set.id}
                   type="button"
                   onClick={() => handleSelectSorterSet(idx)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     sorterIdx === idx
-                      ? 'bg-[#1E3A6D] text-white'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      ? 'bg-[#D97706] text-white'
+                      : 'border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
                   }`}
                 >
                   Activity {idx + 1}
@@ -896,22 +1376,27 @@ export function InteractivePracticeDeck({
           </div>
 
           {sorterCompleted ? (
-            <div className="py-8 text-center space-y-3">
-              <Trophy className="mx-auto h-9 w-9 text-[#2E8B57]" />
-              <div className="text-lg font-bold text-slate-900">
-                Sorting Complete: <span className="font-mono-tabular">{sorterScore}/{sorterItems.length}</span> Correct
+            <div className="rounded-xl border border-amber-200 bg-amber-50/60 py-8 px-6 text-center space-y-3">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-400 text-amber-950">
+                <Trophy className="h-7 w-7" />
               </div>
-              <p className="text-sm text-slate-600">
-                Great practice! Replay this activity or switch to Activity {sorterIdx === 0 ? 2 : 1}.
+              <div className="text-xl font-bold text-slate-900">
+                Sorting Complete: <span className="font-mono-tabular">{sorterScore}/{sorterItems.length}</span> Correct!
+              </div>
+              <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-700">
+                <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                <span>+2 Bonus Stars Earned! Try Activity {sorterIdx === 0 ? 2 : 1} next.</span>
               </p>
-              <button
-                type="button"
-                onClick={() => handleSelectSorterSet(sorterIdx)}
-                className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2 text-sm font-semibold text-white hover:bg-[#162C54]"
-              >
-                <RotateCcw className="h-4 w-4" />
-                <span>Play Again</span>
-              </button>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectSorterSet(sorterIdx)}
+                  className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#D97706] px-5 py-2 text-sm font-semibold text-white hover:bg-[#B45309]"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  <span>Play Again</span>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="space-y-6">
@@ -925,9 +1410,9 @@ export function InteractivePracticeDeck({
                 </span>
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-6 text-center space-y-4">
+              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-6 text-center space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-medium text-slate-500">Where does this belong?</div>
+                  <div className="text-xs font-semibold text-amber-900">Where does this belong?</div>
                   <SpeakButton
                     compact
                     speechId={`sorter-item-${gradeLevel}-${activeSorter.id}-${sorterItemPos}`}
@@ -944,20 +1429,24 @@ export function InteractivePracticeDeck({
                   const bucketLabel = side === 'left' ? activeSorter.leftBucket : activeSorter.rightBucket;
                   const isChosen = sorterFeedback?.chosen === side;
                   const isCorrectSide = currentSortItem.bucket === side;
+                  const idleClass =
+                    side === 'left'
+                      ? 'border-sky-300 bg-sky-50 text-sky-950 hover:border-sky-400 hover:bg-sky-100'
+                      : 'border-amber-300 bg-amber-50 text-amber-950 hover:border-amber-400 hover:bg-amber-100';
                   return (
                     <button
                       key={side}
                       type="button"
                       disabled={Boolean(sorterFeedback)}
                       onClick={() => handleChooseBucket(side)}
-                      className={`min-h-[64px] rounded-xl border p-4 text-sm font-semibold transition-colors flex items-center justify-center gap-2 ${
+                      className={`min-h-[68px] rounded-xl border p-4 text-sm font-semibold transition-colors flex items-center justify-center gap-2 ${
                         sorterFeedback
                           ? isCorrectSide
-                            ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
                             : isChosen
                             ? 'border-red-300 bg-red-50 text-red-800'
                             : 'border-slate-200 bg-white text-slate-400'
-                          : 'border-slate-300 bg-white text-slate-900 hover:border-[#1E3A6D] hover:bg-slate-50'
+                          : idleClass
                       }`}
                     >
                       {sorterFeedback && isCorrectSide && <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />}
@@ -975,7 +1464,7 @@ export function InteractivePracticeDeck({
                   <div className="flex flex-wrap items-center gap-3 text-xs leading-relaxed text-slate-700">
                     <div>
                       <strong className={sorterFeedback.correct ? 'text-emerald-700' : 'text-amber-700'}>
-                        {sorterFeedback.correct ? 'Correct! ' : 'Not quite — '}
+                        {sorterFeedback.correct ? 'Awesome! +1 Star — ' : 'Nice try — '}
                       </strong>
                       {sorterFeedback.reason}
                     </div>
@@ -983,13 +1472,13 @@ export function InteractivePracticeDeck({
                       compact
                       speechId={`sorter-fb-${gradeLevel}-${activeSorter.id}-${sorterItemPos}`}
                       label="Listen"
-                      text={`${sorterFeedback.correct ? 'Correct!' : 'Not quite.'} ${sorterFeedback.reason}`}
+                      text={`${sorterFeedback.correct ? 'Awesome!' : 'Nice try.'} ${sorterFeedback.reason}`}
                     />
                   </div>
                   <button
                     type="button"
                     onClick={handleNextSorterItem}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1E3A6D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#162C54] whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#D97706] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B45309] whitespace-nowrap shrink-0"
                   >
                     <span>Next Item</span>
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -1005,12 +1494,12 @@ export function InteractivePracticeDeck({
       {/* MODE 4: RAPID-FIRE QUICK PRACTICE CHALLENGE                       */}
       {/* ================================================================= */}
       {mode === 'challenge' && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+        <div className="rounded-xl border border-rose-200 bg-white p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rose-100 pb-4">
             <div>
-              <h3 className="text-base font-semibold text-slate-900">Quick Practice Challenge (Instant Feedback)</h3>
+              <h3 className="text-base font-semibold text-slate-900">Quick Challenge (Instant Feedback)</h3>
               <p className="mt-0.5 text-xs text-slate-600">
-                Practise {gradeLabel} questions together in class or independently—see why each answer is right.
+                Answer {gradeLabel} questions and earn a star for every right answer!
               </p>
             </div>
             <div className="flex items-center gap-4 text-xs">
@@ -1023,7 +1512,7 @@ export function InteractivePracticeDeck({
               <button
                 type="button"
                 onClick={() => startNewChallengeRound(activeQuestions)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-900 hover:bg-rose-100 whitespace-nowrap shrink-0"
               >
                 <Shuffle className="h-3.5 w-3.5" />
                 <span>New Set</span>
@@ -1032,10 +1521,12 @@ export function InteractivePracticeDeck({
           </div>
 
           {challengeFinished ? (
-            <div className="py-8 text-center space-y-3">
-              <Trophy className="mx-auto h-9 w-9 text-[#2E8B57]" />
+            <div className="rounded-xl border border-rose-200 bg-rose-50/50 px-6 py-8 text-center space-y-3">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                <Trophy className="h-8 w-8" />
+              </div>
               <div className="text-lg font-bold text-slate-900">
-                Practice Round Complete:{' '}
+                Superstar Effort! Challenge Complete:{' '}
                 <span className="font-mono-tabular">
                   {challengeCorrectCount}/{challengeSet.length}
                 </span>{' '}
@@ -1045,18 +1536,20 @@ export function InteractivePracticeDeck({
                 </span>
                 )
               </div>
-              <p className="text-sm text-slate-600">
-                Best streak: <span className="font-mono-tabular font-semibold">{challengeBestStreak}</span> in a row.
-                Ready for another round or the Post-Revision Test?
+              <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-800">
+                <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                <span>+2 Bonus Stars earned! Best streak: {challengeBestStreak} in a row.</span>
               </p>
-              <button
-                type="button"
-                onClick={() => startNewChallengeRound(activeQuestions)}
-                className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2 text-sm font-semibold text-white hover:bg-[#162C54]"
-              >
-                <Shuffle className="h-4 w-4" />
-                <span>Start Fresh 8-Question Round</span>
-              </button>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => startNewChallengeRound(activeQuestions)}
+                  className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#E11D48] px-5 py-2 text-sm font-semibold text-white hover:bg-[#BE123C]"
+                >
+                  <Shuffle className="h-4 w-4" />
+                  <span>Play Fresh 8-Question Round</span>
+                </button>
+              </div>
             </div>
           ) : activeChallengeQ ? (
             <div className="space-y-5">
@@ -1066,7 +1559,7 @@ export function InteractivePracticeDeck({
                   <strong className="font-mono-tabular text-slate-900">{challengeSet.length}</strong>
                 </span>
                 <div className="flex items-center gap-3">
-                  <span>{activeChallengeQ.unitLabel}</span>
+                  <span className="font-medium text-rose-800">{activeChallengeQ.unitLabel}</span>
                   <SpeakButton
                     compact
                     speechId={`challenge-q-${activeChallengeQ.id}`}
@@ -1096,18 +1589,30 @@ export function InteractivePracticeDeck({
                         type="button"
                         disabled={answered}
                         onClick={() => handleAnswerChallenge(idx)}
-                        className={`flex min-h-[48px] flex-1 items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left text-sm transition-colors ${
+                        className={`flex min-h-[48px] flex-1 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-sm transition-colors ${
                           answered
                             ? isCorrect
                               ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-900'
                               : isPicked
                               ? 'border-red-300 bg-red-50 text-red-900'
                               : 'border-slate-200 bg-white text-slate-500'
-                            : 'border-slate-200 bg-white text-slate-800 hover:border-[#1E3A6D] hover:bg-slate-50'
+                            : 'border-rose-200 bg-white text-slate-800 hover:border-[#E11D48] hover:bg-rose-50/50'
                         }`}
                       >
                         <div className="flex items-center gap-3">
-                          <span className="font-mono-tabular text-xs font-bold text-slate-500">{letter}.</span>
+                          <span
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono-tabular text-xs font-bold ${
+                              answered
+                                ? isCorrect
+                                  ? 'bg-[#059669] text-white'
+                                  : isPicked
+                                    ? 'bg-red-600 text-white'
+                                    : 'bg-slate-100 text-slate-500'
+                                : 'bg-rose-100 text-rose-900'
+                            }`}
+                          >
+                            {letter}
+                          </span>
                           <span>{opt}</span>
                         </div>
                         {answered && isCorrect && <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />}
@@ -1134,7 +1639,7 @@ export function InteractivePracticeDeck({
                           challengeChoice === activeChallengeQ.correctIndex ? 'text-emerald-700' : 'text-amber-700'
                         }
                       >
-                        {challengeChoice === activeChallengeQ.correctIndex ? 'Spot on! ' : 'Good try — '}
+                        {challengeChoice === activeChallengeQ.correctIndex ? 'Awesome! +1 Star — ' : 'Nice try — '}
                       </strong>
                       {activeChallengeQ.explanation}
                     </div>
@@ -1142,16 +1647,16 @@ export function InteractivePracticeDeck({
                       compact
                       speechId={`challenge-exp-${activeChallengeQ.id}`}
                       label="Listen"
-                      text={`${challengeChoice === activeChallengeQ.correctIndex ? 'Spot on!' : 'Good try.'} ${activeChallengeQ.explanation}`}
+                      text={`${challengeChoice === activeChallengeQ.correctIndex ? 'Awesome!' : 'Nice try.'} ${activeChallengeQ.explanation}`}
                     />
                   </div>
                   <button
                     type="button"
                     onClick={handleNextChallengeQ}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1E3A6D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#162C54] whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white hover:bg-[#BE123C] whitespace-nowrap shrink-0"
                   >
                     <span>
-                      {challengePos + 1 < challengeSet.length ? 'Next Challenge' : 'See Practice Summary'}
+                      {challengePos + 1 < challengeSet.length ? 'Next Challenge' : 'See Summary'}
                     </span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
@@ -1159,6 +1664,404 @@ export function InteractivePracticeDeck({
               )}
             </div>
           ) : null}
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODE 5: TIMED "BEAT THE CLOCK" 60-SECOND BONUS ROUND              */}
+      {/* ================================================================= */}
+      {mode === 'beatclock' && (
+        <div className="rounded-xl border border-indigo-200 bg-white p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-100 pb-4">
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">Beat the Clock (60-Second Bonus Round)</h3>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Race the 60-second timer and answer as many {gradeLabel} questions as you can for a new high score!
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <span
+                className={`inline-flex items-center gap-1.5 font-mono-tabular font-bold ${
+                  clockPhase === 'playing' && clockSecondsLeft <= 10 ? 'text-[#E11D48]' : 'text-[#4F46E5]'
+                }`}
+              >
+                <Timer className="h-4 w-4" />
+                <span>{clockSecondsLeft}s</span>
+              </span>
+              <span className="font-mono-tabular text-slate-600">
+                Score: <strong className="text-slate-900">{clockScore}</strong>
+              </span>
+              <span className="font-mono-tabular font-semibold text-amber-700">
+                Best: {clockBestScore}
+              </span>
+              {clockPhase === 'playing' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (clockAdvanceTimerRef.current !== null) {
+                      window.clearTimeout(clockAdvanceTimerRef.current);
+                      clockAdvanceTimerRef.current = null;
+                    }
+                    setClockPhase('ready');
+                    setClockSecondsLeft(60);
+                    setClockChoice(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-900 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Restart</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {clockPhase === 'ready' && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 px-6 py-10 text-center space-y-4">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#4F46E5] text-white">
+                <Timer className="h-8 w-8" />
+              </div>
+              <div className="space-y-1.5">
+                <h4 className="text-xl font-bold text-slate-900">Ready for the 60-Second Dash?</h4>
+                <p className="mx-auto max-w-md text-sm text-slate-600">
+                  Every right answer earns <strong>+1 Star</strong> and automatically jumps to the next question. Beat
+                  your personal high score for bonus stars!
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-2 text-xs font-semibold text-indigo-900">
+                <Trophy className="h-4 w-4 text-amber-600" />
+                <span className="font-mono-tabular">
+                  {gradeLabel} Personal Best: {clockBestScore} {clockBestScore === 1 ? 'Point' : 'Points'}
+                </span>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  onClick={startBeatClockRound}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#4F46E5] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#4338CA]"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>Start 60-Second Round</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {clockPhase === 'finished' && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 px-6 py-8 text-center space-y-3">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                <Trophy className="h-8 w-8" />
+              </div>
+              {clockIsNewBest && (
+                <div className="text-xs font-bold uppercase tracking-wider text-[#4F46E5]">
+                  New {gradeLabel} Personal Best!
+                </div>
+              )}
+              <div className="text-xl font-bold text-slate-900">
+                Time&apos;s Up! You Scored{' '}
+                <span className="font-mono-tabular text-[#4F46E5]">{clockScore}</span>{' '}
+                {clockScore === 1 ? 'Point' : 'Points'}
+              </div>
+              <p className="text-xs text-slate-600">
+                Answered <span className="font-mono-tabular font-semibold">{clockAnsweredCount}</span> questions in 60
+                seconds · Personal Best: <span className="font-mono-tabular font-semibold">{clockBestScore}</span>
+              </p>
+              {clockBonusAwarded > 0 && (
+                <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-800">
+                  <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                  <span>
+                    +{clockBonusAwarded} Bonus {clockBonusAwarded === 1 ? 'Star' : 'Stars'} earned!
+                  </span>
+                </p>
+              )}
+              <div>
+                <button
+                  type="button"
+                  onClick={startBeatClockRound}
+                  className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#4F46E5] px-5 py-2 text-sm font-semibold text-white hover:bg-[#4338CA]"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>Play Another 60s Round</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {clockPhase === 'playing' && activeClockQ && (
+            <div className="space-y-5">
+              {/* Timer progress strip */}
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-indigo-100">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    clockSecondsLeft <= 10 ? 'bg-[#E11D48]' : 'bg-[#4F46E5]'
+                  }`}
+                  style={{ width: `${Math.round((clockSecondsLeft / 60) * 100)}%` }}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <span className="font-medium text-indigo-900">{activeClockQ.unitLabel}</span>
+                <span className="font-mono-tabular font-semibold text-amber-700">
+                  Speed Streak: {clockStreak}
+                </span>
+              </div>
+
+              <div className="text-lg font-semibold leading-snug text-slate-900 text-balance">
+                {activeClockQ.prompt}
+              </div>
+
+              {activeClockQ.visual && <QuestionVisualCard visual={activeClockQ.visual} />}
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {activeClockQ.options.map((opt, idx) => {
+                  const answered = clockChoice !== null;
+                  const isCorrect = idx === activeClockQ.correctIndex;
+                  const isPicked = idx === clockChoice;
+                  const letter = String.fromCharCode(65 + idx);
+                  return (
+                    <button
+                      key={`${activeClockQ.id}-clock-${clockPos}-${idx}`}
+                      type="button"
+                      disabled={answered}
+                      onClick={() => handleAnswerBeatClock(idx)}
+                      className={`flex min-h-[52px] items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-sm transition-colors ${
+                        answered
+                          ? isCorrect
+                            ? 'border-emerald-300 bg-emerald-50 font-semibold text-emerald-900'
+                            : isPicked
+                              ? 'border-red-300 bg-red-50 text-red-900'
+                              : 'border-slate-200 bg-white text-slate-400'
+                          : 'border-indigo-200 bg-white text-slate-800 hover:border-[#4F46E5] hover:bg-indigo-50/50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono-tabular text-xs font-bold ${
+                            answered
+                              ? isCorrect
+                                ? 'bg-[#059669] text-white'
+                                : isPicked
+                                  ? 'bg-red-600 text-white'
+                                  : 'bg-slate-100 text-slate-500'
+                              : 'bg-indigo-100 text-indigo-900'
+                          }`}
+                        >
+                          {letter}
+                        </span>
+                        <span>{opt}</span>
+                      </div>
+                      {answered && isCorrect && <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />}
+                      {answered && isPicked && !isCorrect && <XCircle className="h-4 w-4 text-red-700 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODE 6: WORD SCRAMBLE (UNSCRAMBLE ICT & STEM VOCABULARY)          */}
+      {/* ================================================================= */}
+      {mode === 'scramble' && (
+        <div className="rounded-xl border border-teal-200 bg-white p-6 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-100 pb-4">
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">Word Scramble (Picture Clue Spelling)</h3>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Look at the picture and clue, then tap the scrambled letters (or type them!) in the right order.
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-xs">
+              <span className="font-mono-tabular text-slate-600">
+                Solved: <strong className="text-slate-900">{scrambleCorrectCount}/{scrambleRound.length}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => startNewScrambleRound(scramblePool)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100 whitespace-nowrap shrink-0"
+              >
+                <Shuffle className="h-3.5 w-3.5" />
+                <span>New Words</span>
+              </button>
+            </div>
+          </div>
+
+          {scrambleFinished ? (
+            <div className="rounded-xl border border-teal-200 bg-teal-50/50 px-6 py-8 text-center space-y-3">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
+                <Trophy className="h-8 w-8" />
+              </div>
+              <div className="text-lg font-bold text-slate-900">
+                Word Wizard! Unscrambled{' '}
+                <span className="font-mono-tabular">
+                  {scrambleCorrectCount}/{scrambleRound.length}
+                </span>{' '}
+                {gradeLabel} Terms
+              </div>
+              <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-800">
+                <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                <span>+2 Bonus Stars earned!</span>
+              </p>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => startNewScrambleRound(scramblePool)}
+                  className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0D9488] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0F766E]"
+                >
+                  <Shuffle className="h-4 w-4" />
+                  <span>Play Fresh 6-Word Round</span>
+                </button>
+              </div>
+            </div>
+          ) : activeScrambleItem ? (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <span>
+                  Word <strong className="font-mono-tabular text-slate-900">{scramblePos + 1}</strong> of{' '}
+                  <strong className="font-mono-tabular text-slate-900">{scrambleRound.length}</strong> ·{' '}
+                  <span className="font-mono-tabular font-semibold text-teal-800">
+                    {activeScrambleItem.word.length} Letters
+                  </span>
+                </span>
+                <span className="font-medium text-teal-800">{activeScrambleItem.strandTitle}</span>
+              </div>
+
+              {/* Picture + Clue Card */}
+              <div className="flex flex-col items-center gap-4 rounded-xl border border-teal-200 bg-teal-50/40 p-5 sm:flex-row sm:items-center">
+                <FlashcardIllustration term={activeScrambleItem.term} size="mini" />
+                <div className="flex-1 space-y-2 text-center sm:text-left">
+                  <div className="text-xs font-semibold uppercase tracking-wide text-teal-800">Picture Clue</div>
+                  <p className="text-sm font-medium leading-relaxed text-slate-900">{activeScrambleItem.hint}</p>
+                </div>
+                <SpeakButton
+                  compact
+                  speechId={`scramble-clue-${activeScrambleItem.id}`}
+                  label="Listen"
+                  text={activeScrambleItem.hint}
+                />
+              </div>
+
+              {/* Answer Letter Slots */}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {Array.from({ length: activeScrambleItem.word.length }).map((_, slotIdx) => {
+                  const tileIdx = pickedTileIndices[slotIdx];
+                  const char = tileIdx !== undefined ? scrambledTiles[tileIdx] : '';
+                  return (
+                    <button
+                      key={`slot-${activeScrambleItem.id}-${slotIdx}`}
+                      type="button"
+                      disabled={char === '' || scrambleSolved}
+                      onClick={() => handleRemoveScrambleSlot(slotIdx)}
+                      aria-label={char ? `Remove letter ${char}` : `Empty letter slot ${slotIdx + 1}`}
+                      className={`flex h-12 w-11 items-center justify-center rounded-xl border-2 font-mono-tabular text-lg font-bold transition-colors ${
+                        scrambleSolved
+                          ? 'border-[#059669] bg-emerald-50 text-emerald-900'
+                          : scrambleWrong
+                            ? 'border-red-300 bg-red-50 text-red-800'
+                            : char
+                              ? 'border-[#0D9488] bg-teal-50 text-teal-950 hover:bg-teal-100'
+                              : 'border-dashed border-slate-300 bg-slate-50 text-slate-400'
+                      }`}
+                    >
+                      {char}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Scrambled Letter Tiles */}
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                {scrambledTiles.map((letter, tileIdx) => {
+                  const isUsed = pickedTileIndices.includes(tileIdx);
+                  return (
+                    <button
+                      key={`tile-${activeScrambleItem.id}-${tileIdx}`}
+                      type="button"
+                      disabled={isUsed || scrambleSolved}
+                      onClick={() => handlePickScrambleTile(tileIdx)}
+                      className={`flex h-12 w-11 items-center justify-center rounded-xl border font-mono-tabular text-lg font-bold transition-all ${
+                        isUsed
+                          ? 'border-slate-200 bg-slate-100 text-slate-300'
+                          : 'border-teal-300 bg-white text-teal-950 hover:-translate-y-0.5 hover:border-[#0D9488] hover:bg-teal-50'
+                      }`}
+                    >
+                      {letter}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Controls / Feedback Footer */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+                {scrambleSolved ? (
+                  <>
+                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800">
+                      <CheckCircle2 className="h-4 w-4 text-[#059669] shrink-0" />
+                      <span>
+                        Awesome! +1 Star — You spelled <strong>{activeScrambleItem.term}</strong>!
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleNextScrambleWord}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#0D9488] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0F766E] whitespace-nowrap shrink-0"
+                    >
+                      <span>{scramblePos + 1 < scrambleRound.length ? 'Next Word' : 'See Summary'}</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-xs font-medium">
+                      {scrambleWrong ? (
+                        <span className="text-red-700 font-semibold">
+                          Almost! Tap a placed letter or Clear to try again.
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">Tap letters above or type on your keyboard.</span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleHintScramble}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
+                      >
+                        <Lightbulb className="h-3.5 w-3.5" />
+                        <span>Hint</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pickedTileIndices.length === 0}
+                        onClick={() => handleRemoveScrambleSlot(pickedTileIndices.length - 1)}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        <Delete className="h-3.5 w-3.5" />
+                        <span>Undo</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pickedTileIndices.length === 0}
+                        onClick={() => {
+                          setPickedTileIndices([]);
+                          setScrambleWrong(false);
+                        }}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Clear</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="py-8 text-center text-sm text-slate-500">
+              No single-word vocabulary items available in this filter.
+            </div>
+          )}
         </div>
       )}
     </div>

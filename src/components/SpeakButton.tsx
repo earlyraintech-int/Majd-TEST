@@ -1,4 +1,4 @@
-import { RefObject, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Square, Volume2 } from 'lucide-react';
 import { SpeechRate, useSpeech } from '../context/SpeechContext';
 
@@ -55,15 +55,10 @@ export function SpeakButton({
   );
 }
 
-interface BrowserVoiceBarProps {
-  pageRef: RefObject<HTMLElement | null>;
-}
-
-export function BrowserVoiceBar({ pageRef }: BrowserVoiceBarProps) {
+export function BrowserVoiceBar() {
   const {
     supported,
     isSpeaking,
-    activeSpeechId,
     rate,
     setRate,
     voices,
@@ -71,7 +66,6 @@ export function BrowserVoiceBar({ pageRef }: BrowserVoiceBarProps) {
     setSelectedVoiceURI,
     speak,
     stop,
-    readSelectionOrContainer,
   } = useSpeech();
 
   const [selectedSnippet, setSelectedSnippet] = useState('');
@@ -88,37 +82,15 @@ export function BrowserVoiceBar({ pageRef }: BrowserVoiceBarProps) {
 
   if (!supported) return null;
 
-  const isReadingPage = isSpeaking && activeSpeechId === 'global-page-reader';
-
   return (
     <div
       data-speech-ignore="true"
-      className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5"
+      className="no-print mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5"
     >
       <div className="flex flex-wrap items-center gap-2.5">
-        <button
-          type="button"
-          onClick={() => readSelectionOrContainer(pageRef.current, 'global-page-reader')}
-          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            isReadingPage
-              ? 'bg-[#1E3A6D] text-white hover:bg-[#162C54]'
-              : 'border border-[#1E3A6D]/30 bg-white text-[#1E3A6D] hover:bg-slate-50'
-          }`}
-        >
-          {isReadingPage ? (
-            <>
-              <Square className="h-3.5 w-3.5 fill-current" />
-              <span>Stop Page Reader</span>
-            </>
-          ) : (
-            <>
-              <Volume2 className="h-3.5 w-3.5" />
-              <span>{selectedSnippet ? 'Read Highlighted Text' : 'Read Page Aloud'}</span>
-            </>
-          )}
-        </button>
+        <span className="text-xs font-semibold text-slate-600">Voice Reader</span>
 
-        {selectedSnippet && !isReadingPage && (
+        {selectedSnippet && (
           <button
             type="button"
             onClick={() => speak(selectedSnippet, 'global-selection-reader')}
@@ -129,7 +101,7 @@ export function BrowserVoiceBar({ pageRef }: BrowserVoiceBarProps) {
           </button>
         )}
 
-        {isSpeaking && !isReadingPage && (
+        {isSpeaking && (
           <button
             type="button"
             onClick={stop}
@@ -139,10 +111,6 @@ export function BrowserVoiceBar({ pageRef }: BrowserVoiceBarProps) {
             <span>Stop Audio</span>
           </button>
         )}
-
-        <span className="hidden text-xs text-slate-500 lg:inline">
-          Browser voice reader ready · Highlight any text or click Listen on any card
-        </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -167,13 +135,14 @@ export function BrowserVoiceBar({ pageRef }: BrowserVoiceBarProps) {
           ))}
         </div>
 
-        {voices.length > 1 && (
+        {voices.length > 0 && (
           <select
             aria-label="Select browser reading voice"
             value={selectedVoiceURI}
             onChange={(e) => setSelectedVoiceURI(e.target.value)}
             className="h-[34px] max-w-[185px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:border-[#1E3A6D] focus:outline-none"
           >
+            <option value="">Browser Default Voice</option>
             {voices.map((voice) => (
               <option key={voice.voiceURI} value={voice.voiceURI}>
                 {voice.name} ({voice.lang})

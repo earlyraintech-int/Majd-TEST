@@ -1,11 +1,15 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckSquare, Play, Search, Square } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, BookOpen, BookText, CheckSquare, ListChecks, Play, Search, Square } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
 import { GradeLevel, StrandId, StudentRecord } from '../types/assessment';
 import { computeStrandBreakdowns } from '../utils/analytics';
+import { addKidStars, playCelebrationFanfare, playHappyDing } from '../utils/kidFeedback';
 import { FlashcardIllustration } from './FlashcardIllustration';
+import { GroupedTopicWorksheets } from './GroupedTopicWorksheets';
 import { InteractivePracticeDeck } from './InteractivePracticeDeck';
 import { SpeakButton } from './SpeakButton';
+
+export type RevisionTab = 'notes' | 'worksheets' | 'practice' | 'vocabulary' | 'checklist';
 
 interface RevisionGuideViewProps {
   gradeLevel: GradeLevel;
@@ -15,7 +19,9 @@ interface RevisionGuideViewProps {
   onChangeStrandFilter: (filter: StrandId | 'all' | 'weak_only') => void;
   checkedChecklistIds: string[];
   onToggleChecklistItem: (id: string) => void;
-  onStartPostTest: () => void;
+  onStartPostTest?: () => void;
+  isParentMode?: boolean;
+  externalTabRequest?: { tab: RevisionTab; nonce: number };
 }
 
 export function RevisionGuideView({
@@ -27,9 +33,17 @@ export function RevisionGuideView({
   checkedChecklistIds,
   onToggleChecklistItem,
   onStartPostTest,
+  isParentMode = false,
+  externalTabRequest,
 }: RevisionGuideViewProps) {
-  const [activeTab, setActiveTab] = useState<'notes' | 'practice' | 'vocabulary' | 'checklist'>('notes');
+  const [activeTab, setActiveTab] = useState<RevisionTab>(externalTabRequest?.tab ?? 'notes');
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    if (externalTabRequest) {
+      setActiveTab(externalTabRequest.tab);
+    }
+  }, [externalTabRequest]);
 
   const gradeConfig = getGradeConfig(gradeLevel);
   const { strands, units, vocabulary, checklist, questions } = gradeConfig;
@@ -122,94 +136,126 @@ export function RevisionGuideView({
 
   return (
     <section className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6">
-        <div className="space-y-1.5">
-          <div className="text-xs font-medium text-slate-500">
-            Majd International School · {gradeConfig.label} End-of-Term Summary Notes · {gradeConfig.subject}
+      {/* Header (Teacher Mode Only - Parent Portal renders its own clean grade bar) */}
+      {!isParentMode && (
+        <div className="no-print flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6">
+          <div className="space-y-1.5">
+            <div className="text-xs font-medium text-slate-500">
+              Majd International School · {gradeConfig.label} End-of-Term Summary Notes · {gradeConfig.subject}
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              Targeted Revision Guide & Checklist
+            </h1>
+            <p className="text-sm text-slate-600">
+              {weakStrandSet.size > 0 && activeStudent
+                ? `Showing priority topics for ${activeStudent.name} (${weakStrandSet.size} strands below 80% mastery).`
+                : `Review all ${units.length} ${gradeConfig.label} ICT & STEM units, grouped topic worksheets, exam vocabulary, and the end-of-term checklist.`}
+            </p>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            Targeted Revision Guide & Checklist
-          </h1>
-          <p className="text-sm text-slate-600">
-            {weakStrandSet.size > 0 && activeStudent
-              ? `Showing priority topics for ${activeStudent.name} (${weakStrandSet.size} strands below 80% mastery).`
-              : `Review all ${units.length} ${gradeConfig.label} ICT & STEM units, exam vocabulary, and the end-of-term checklist.`}
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-            {(['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6'] as GradeLevel[]).map((g) => (
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+              {(['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6'] as GradeLevel[]).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => onChangeGradeLevel(g)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    gradeLevel === g ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {getGradeConfig(g).label}
+                </button>
+              ))}
+            </div>
+
+            {onStartPostTest && (
               <button
-                key={g}
                 type="button"
-                onClick={() => onChangeGradeLevel(g)}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  gradeLevel === g ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
+                onClick={onStartPostTest}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#2E8B57] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#236E44] whitespace-nowrap shrink-0"
               >
-                {getGradeConfig(g).label}
+                <Play className="h-4 w-4" />
+                <span>Ready for Post-Revision Test</span>
               </button>
-            ))}
+            )}
           </div>
-
-          <button
-            type="button"
-            onClick={onStartPostTest}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#2E8B57] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#236E44] whitespace-nowrap shrink-0"
-          >
-            <Play className="h-4 w-4" />
-            <span>Ready for Post-Revision Test</span>
-          </button>
         </div>
-      </div>
+      )}
 
       {/* Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        {/* Sub-view segmented tabs */}
-        <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+      <div className="no-print flex flex-wrap items-center justify-between gap-4">
+        {/* Colourful Section Selection Buttons */}
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={() => setActiveTab('notes')}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'notes' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'notes'
+                ? 'border-[#4F46E5] bg-[#4F46E5] text-white'
+                : 'border-indigo-200 bg-indigo-50 text-indigo-900 hover:border-indigo-400 hover:bg-indigo-100'
             }`}
           >
-            Summary Notes ({units.length} Units)
+            <BookOpen className="h-4 w-4 shrink-0" />
+            <span>Summary Notes ({units.length} Units)</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('practice')}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'practice' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Practice & Games
-          </button>
+          {!isParentMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('worksheets')}
+                className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  activeTab === 'worksheets'
+                    ? 'border-[#0284C7] bg-[#0284C7] text-white'
+                    : 'border-sky-200 bg-sky-50 text-sky-900 hover:border-sky-400 hover:bg-sky-100'
+                }`}
+              >
+                <BookText className="h-4 w-4 shrink-0" />
+                <span>Topic Worksheets ({strands.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('practice')}
+                className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  activeTab === 'practice'
+                    ? 'border-[#D97706] bg-[#D97706] text-white'
+                    : 'border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400 hover:bg-amber-100'
+                }`}
+              >
+                <Play className="h-4 w-4 shrink-0" />
+                <span>Practice &amp; Games</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('vocabulary')}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'vocabulary' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'vocabulary'
+                ? 'border-[#0D9488] bg-[#0D9488] text-white'
+                : 'border-teal-200 bg-teal-50 text-teal-900 hover:border-teal-400 hover:bg-teal-100'
             }`}
           >
-            Exam Vocabulary ({vocabulary.length})
+            <BookText className="h-4 w-4 shrink-0" />
+            <span>Exam Vocabulary ({vocabulary.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('checklist')}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'checklist' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+            className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'checklist'
+                ? 'border-[#059669] bg-[#059669] text-white'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:border-emerald-400 hover:bg-emerald-100'
             }`}
           >
-            Revision Checklist ({completedChecklistCount}/{checklist.length})
+            <ListChecks className="h-4 w-4 shrink-0" />
+            <span>Revision Checklist ({completedChecklistCount}/{checklist.length})</span>
           </button>
         </div>
 
         {/* Search & Strand Filter */}
         <div className="flex flex-wrap items-center gap-3">
-          {activeTab !== 'practice' && (
+          {activeTab !== 'practice' && activeTab !== 'worksheets' && (
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -229,7 +275,7 @@ export function RevisionGuideView({
             className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 focus:border-[#1E3A6D] focus:outline-none"
           >
             <option value="all">
-              All {strands.length} Strands ({units.length} Units)
+              All {strands.length} Topic Groups ({units.length} Units)
             </option>
             {weakStrandSet.size > 0 && (
               <option value="weak_only">Priority Weaknesses Only ({weakStrandSet.size} Strands)</option>
@@ -261,21 +307,8 @@ export function RevisionGuideView({
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-              <div className="text-xs font-medium text-slate-600">
-                Showing <span className="font-mono-tabular font-semibold text-slate-900">{filteredUnits.length}</span> pictorial summary {filteredUnits.length === 1 ? 'unit' : 'units'} for {gradeConfig.label}
-              </div>
-              <SpeakButton
-                speechId={`notes-all-${gradeLevel}`}
-                label="Read All Shown Units"
-                stopLabel="Stop Reading"
-                text={filteredUnits
-                  .map(
-                    (unit) =>
-                      `Unit ${unit.unitNumber}: ${unit.title}. ${unit.summary}. Key points: ${unit.keyPoints.join('. ')}. Exam Focus: ${unit.examTip}`,
-                  )
-                  .join(' ')}
-              />
+            <div className="text-xs font-medium text-slate-600">
+              Showing <span className="font-mono-tabular font-semibold text-slate-900">{filteredUnits.length}</span> pictorial summary {filteredUnits.length === 1 ? 'unit' : 'units'} for {gradeConfig.label}
             </div>
 
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -373,8 +406,8 @@ export function RevisionGuideView({
                       )}
                     </div>
 
-                    <div className="mt-5 border-t border-slate-200 pt-3.5 text-xs text-slate-600">
-                      <strong className="text-slate-900">Exam Focus: </strong>
+                    <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
+                      <strong className="text-amber-950">Exam Focus: </strong>
                       {unit.examTip}
                     </div>
                   </article>
@@ -385,7 +418,20 @@ export function RevisionGuideView({
         )
       )}
 
-      {/* Tab 2: Interactive Practice & Classroom Games */}
+      {/* Tab 2: Grouped Topic Worksheets */}
+      {activeTab === 'worksheets' && (
+        <GroupedTopicWorksheets
+          gradeLevel={gradeLevel}
+          selectedStrandId={effectiveStrandFilter}
+          onSelectStrand={(strandId) => onChangeStrandFilter(strandId)}
+          onOpenNotesForStrand={(strandId) => {
+            onChangeStrandFilter(strandId);
+            setActiveTab('notes');
+          }}
+        />
+      )}
+
+      {/* Tab 3: Interactive Practice & Classroom Games */}
       {activeTab === 'practice' && (
         <InteractivePracticeDeck
           gradeLevel={gradeLevel}
@@ -486,6 +532,9 @@ export function RevisionGuideView({
               />
               <div className="font-mono-tabular text-sm font-semibold text-slate-900">
                 {completedChecklistCount} / {checklist.length} Completed
+                {completedChecklistCount === checklist.length && checklist.length > 0 && (
+                  <span className="ml-2 text-emerald-700">· All Done!</span>
+                )}
               </div>
             </div>
           </div>
@@ -502,20 +551,32 @@ export function RevisionGuideView({
                 return (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between gap-3 py-2.5 px-2 rounded-md transition-colors hover:bg-slate-50/80"
+                    className={`flex items-center justify-between gap-3 py-2.5 px-2.5 rounded-lg transition-colors ${
+                      checked ? 'bg-emerald-50/60' : 'hover:bg-slate-50/80'
+                    }`}
                   >
                     <button
                       type="button"
-                      onClick={() => onToggleChecklistItem(item.id)}
+                      onClick={() => {
+                        if (!checked && isParentMode) {
+                          addKidStars(1);
+                          if (completedChecklistCount + 1 === checklist.length) {
+                            playCelebrationFanfare();
+                          } else {
+                            playHappyDing();
+                          }
+                        }
+                        onToggleChecklistItem(item.id);
+                      }}
                       className="flex flex-1 items-center justify-between gap-4 text-left min-w-0 py-1"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         {checked ? (
-                          <CheckSquare className="h-4 w-4 text-[#2E8B57] shrink-0" />
+                          <CheckSquare className="h-4 w-4 text-[#059669] shrink-0" />
                         ) : (
                           <Square className="h-4 w-4 text-slate-400 shrink-0" />
                         )}
-                        <span className={`text-sm ${checked ? 'text-slate-400 line-through' : 'text-slate-800'}`}>
+                        <span className={`text-sm ${checked ? 'text-emerald-900 line-through' : 'text-slate-800'}`}>
                           {item.text}
                         </span>
                       </div>

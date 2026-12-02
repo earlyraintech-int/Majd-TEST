@@ -1,8 +1,9 @@
 import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { LockOpen, LogIn, LogOut } from 'lucide-react';
 import { AssessmentView } from './components/AssessmentView';
 import { ClassOverviewView } from './components/ClassOverviewView';
+import { ParentPage, ParentPortalView } from './components/ParentPortalView';
 import { RevisionGuideView } from './components/RevisionGuideView';
 import { BrowserVoiceBar } from './components/SpeakButton';
 import { WeaknessAnalyticsView } from './components/WeaknessAnalyticsView';
@@ -22,9 +23,16 @@ import { getStudentGradeLevel } from './utils/analytics';
 
 type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class';
 
+function isTeacherRouteFromLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  return path === '/teacher' || path.startsWith('/teacher/') || hash === '#/teacher' || hash.startsWith('#/teacher/');
+}
+
 function AppShell() {
   const { stop: stopSpeech } = useSpeech();
-  const mainRef = useRef<HTMLElement>(null);
+  const [isTeacherRoute, setIsTeacherRoute] = useState<boolean>(isTeacherRouteFromLocation);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -38,6 +46,8 @@ function AppShell() {
   const [activeGrade, setActiveGrade] = useState<GradeLevel>('grade1');
   const [activeStudentId, setActiveStudentId] = useState<string>('');
   const [activeRoute, setActiveRoute] = useState<ActiveRoute>('assessment');
+  const [parentSelectedGrade, setParentSelectedGrade] = useState<GradeLevel | null>(null);
+  const [parentPage, setParentPage] = useState<ParentPage>('practice');
   const [assessmentPhase, setAssessmentPhase] = useState<AssessmentPhase>('pre');
   const [revisionFilter, setRevisionFilter] = useState<StrandId | 'all' | 'weak_only'>('all');
 
@@ -93,8 +103,18 @@ function AppShell() {
   }, [authReady, user, adminMode]);
 
   useEffect(() => {
+    const syncRoute = () => setIsTeacherRoute(isTeacherRouteFromLocation());
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  useEffect(() => {
     stopSpeech();
-  }, [activeRoute, activeGrade, isKioskMode, user, stopSpeech]);
+  }, [activeRoute, activeGrade, parentSelectedGrade, parentPage, isTeacherRoute, isKioskMode, user, stopSpeech]);
 
   if (firestoreError) {
     throw firestoreError;
@@ -111,6 +131,14 @@ function AppShell() {
 
   const handleSignOut = async () => {
     await signOut(auth);
+  };
+
+  const navigateToParentHome = () => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', '/');
+      setIsTeacherRoute(false);
+    }
+    setParentSelectedGrade(null);
   };
 
   const activeGradeConfig = getGradeConfig(activeGrade);
@@ -221,11 +249,78 @@ function AppShell() {
   }
 
   if (!user) {
+    if (isTeacherRoute) {
+      return (
+        <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
+          <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+            <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
+              <button
+                type="button"
+                onClick={navigateToParentHome}
+                className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
+              >
+                <img
+                  src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
+                  alt="Majd International School"
+                  referrerPolicy="no-referrer"
+                  className="h-8 w-auto object-contain"
+                />
+                <span className="font-display text-base font-bold tracking-tight text-[#1E3A6D]">
+                  Majd International School
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={navigateToParentHome}
+                className="text-xs font-semibold text-slate-600 hover:text-[#1E3A6D] whitespace-nowrap shrink-0"
+              >
+                Back to Parent &amp; Learner Portal
+              </button>
+            </div>
+          </header>
+
+          <main className="mx-auto flex w-full max-w-md flex-1 items-center justify-center px-4 py-12">
+            <div className="w-full rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-5">
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-500">Majd International School</div>
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900">Teacher Portal Sign In</h1>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  Sign in with your Google teacher account to manage class rosters, assessments, and progress analytics.
+                </p>
+              </div>
+
+              {authError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-left text-xs text-red-800">
+                  {authError}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSignIn}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#162C54]"
+              >
+                <LogIn className="h-4 w-4" />
+                <span>Sign In with Google</span>
+              </button>
+            </div>
+          </main>
+        </div>
+      );
+    }
+
     return (
-      <div className="flex min-h-screen flex-col justify-between bg-[#F8FAFC]">
-        <header className="border-b border-slate-200 bg-white">
+      <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
+        {/* Clean Top Bar for Parents & Home Learners */}
+        <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
-            <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+            {/* Brand Wordmark */}
+            <button
+              type="button"
+              onClick={() => setParentSelectedGrade(null)}
+              className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
+            >
               <img
                 src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
                 alt="Majd International School"
@@ -235,54 +330,81 @@ function AppShell() {
               <span className="font-display text-base font-bold tracking-tight text-[#1E3A6D]">
                 Majd International School
               </span>
-            </div>
-            <div className="text-xs font-medium text-slate-500">Teacher Portal · ICT & STEM</div>
-            <button
-              type="button"
-              onClick={handleSignIn}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A6D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#162C54] whitespace-nowrap shrink-0"
-            >
-              <LogIn className="h-3.5 w-3.5" />
-              <span>Teacher Sign In</span>
             </button>
+
+            <div className="text-xs font-medium text-slate-500 whitespace-nowrap">
+              Home Revision
+            </div>
           </div>
+
+          {/* Navigation Row directly below Majd International School */}
+          {parentSelectedGrade !== null && (
+            <div className="border-t border-slate-100 bg-slate-50/70">
+              <nav className="mx-auto flex max-w-7xl items-center gap-6 overflow-x-auto px-4 py-2 text-xs sm:text-sm font-medium sm:px-6">
+                <button
+                  type="button"
+                  onClick={() => setParentSelectedGrade(null)}
+                  className="border-b-2 border-transparent py-1 text-slate-600 transition-colors hover:text-[#1E3A6D] whitespace-nowrap shrink-0"
+                >
+                  All Grades
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setParentPage('practice')}
+                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    parentPage === 'practice'
+                      ? 'border-[#059669] text-[#047857] font-semibold'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Practice Games
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setParentPage('notes')}
+                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    parentPage === 'notes'
+                      ? 'border-[#4F46E5] text-[#4338CA] font-semibold'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Revision Notes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setParentPage('worksheets')}
+                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    parentPage === 'worksheets'
+                      ? 'border-[#0284C7] text-[#0369A1] font-semibold'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Worksheets
+                </button>
+              </nav>
+            </div>
+          )}
         </header>
 
-        <main className="mx-auto flex w-full max-w-xl flex-1 items-center px-4 py-12">
-          <div className="w-full rounded-xl border border-slate-200 bg-white p-8">
-            <img
-              src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
-              alt="Majd International School Logo"
-              referrerPolicy="no-referrer"
-              className="h-12 w-auto object-contain"
-            />
-            <h1 className="mt-5 font-display text-2xl font-bold tracking-tight text-slate-900 text-balance">
-              Grades 1–6 ICT & STEM Revision & Assessment Portal
-            </h1>
-            <p className="mt-2.5 text-sm leading-relaxed text-slate-600">
-              Teachers sign in with Google to open the assessment portal, let Grade 1–6 students type their names to
-              start and save tests under their names, and access all test results and weakness analytics.
-            </p>
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+          <BrowserVoiceBar />
 
-            {authError && (
-              <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
-                {authError}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleSignIn}
-              className="mt-6 inline-flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#162C54]"
-            >
-              <LogIn className="h-4 w-4" />
-              <span>Teacher Sign in with Google</span>
-            </button>
-          </div>
+          <ParentPortalView
+            selectedGrade={parentSelectedGrade}
+            onSelectGrade={(grade) => {
+              const enteringFromPicker = parentSelectedGrade === null && grade !== null;
+              setParentSelectedGrade(grade);
+              if (enteringFromPicker) {
+                setParentPage('practice');
+              }
+            }}
+            activePage={parentPage}
+            onChangePage={setParentPage}
+          />
         </main>
 
-        <footer className="border-t border-slate-200 bg-white px-4 py-4 text-center text-xs text-slate-500">
-          Majd International School · Grades 1–6 ICT & STEM Revision Assessment
+        <footer className="no-print border-t border-slate-200 bg-white px-4 py-4 text-center text-xs text-slate-500">
+          Majd International School · ICT &amp; STEM Parent Revision Portal
         </footer>
       </div>
     );
@@ -293,7 +415,7 @@ function AppShell() {
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
       {/* 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+      <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
           {/* Zone 1: Brand Wordmark */}
           <button
@@ -433,8 +555,8 @@ function AppShell() {
       </header>
 
       {/* Main Content */}
-      <main ref={mainRef} className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
-        <BrowserVoiceBar pageRef={mainRef} />
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+        <BrowserVoiceBar />
 
         {/* Optional Student Test Station Setup Prompt */}
         {showPinSetup && !isKioskMode && (
@@ -595,7 +717,7 @@ function AppShell() {
       </main>
 
       {/* Quiet Footer */}
-      <footer className="border-t border-slate-200 bg-white">
+      <footer className="no-print border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-slate-500 sm:px-6">
           <span>
             Majd International School · {activeGradeConfig.label} ICT & STEM · Teacher session:{' '}

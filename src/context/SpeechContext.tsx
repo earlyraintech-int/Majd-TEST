@@ -95,6 +95,15 @@ export function SpeechProvider({ children }: { children: ReactNode }) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState('');
   const seqRef = useRef(0);
+  const timerRef = useRef<number | null>(null);
+  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+  const clearPendingTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (!supported) return;
@@ -105,32 +114,32 @@ export function SpeechProvider({ children }: { children: ReactNode }) {
       const english = all.filter((v) => v.lang.toLowerCase().startsWith('en'));
       const usable = english.length > 0 ? english : all;
       setVoices(usable);
-      setSelectedVoiceURI((prev) => {
-        if (prev && usable.some((v) => v.voiceURI === prev)) return prev;
-        const preferred =
-          usable.find((v) => v.default) ||
-          usable.find((v) => v.lang.toLowerCase().includes('en-gb') || v.lang.toLowerCase().includes('en-us')) ||
-          usable[0];
-        return preferred?.voiceURI ?? '';
-      });
+      setSelectedVoiceURI((prev) => (prev && usable.some((v) => v.voiceURI === prev) ? prev : ''));
     };
 
     loadVoices();
     synth.addEventListener?.('voiceschanged', loadVoices);
     return () => {
       synth.removeEventListener?.('voiceschanged', loadVoices);
+      clearPendingTimer();
+      activeUtteranceRef.current = null;
       synth.cancel();
     };
-  }, [supported]);
+  }, [clearPendingTimer, supported]);
 
   const stop = useCallback(() => {
     seqRef.current += 1;
+    clearPendingTimer();
+    activeUtteranceRef.current = null;
     if (supported) {
-      window.speechSynthesis.cancel();
+      const synth = window.speechSynthesis;
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+      }
     }
     setIsSpeaking(false);
     setActiveSpeechId(null);
-  }, [supported]);
+  }, [clearPendingTimer, supported]);
 
   const speak = useCallback(
     (text: string, id = 'default') => {
@@ -139,25 +148,35 @@ export function SpeechProvider({ children }: { children: ReactNode }) {
       if (chunks.length === 0) return;
 
       const synth = window.speechSynthesis;
+      const wasActive = synth.speaking || synth.pending;
+
       seqRef.current += 1;
       const currentSeq = seqRef.current;
+      clearPendingTimer();
+      activeUtteranceRef.current = null;
 
-      synth.cancel();
+      if (wasActive) {
+        synth.cancel();
+      }
+
       setActiveSpeechId(id);
       setIsSpeaking(true);
 
       const chosenVoice = voices.find((v) => v.voiceURI === selectedVoiceURI);
 
-      const speakChunkAt = (idx: number) => {
+      const speakChunkAt = (idx: number, allowVoiceFallback = true) => {
         if (seqRef.current !== currentSeq) return;
         if (idx >= chunks.length) {
+          activeUtteranceRef.current = null;
           setIsSpeaking(false);
           setActiveSpeechId(null);
           return;
         }
 
         const utterance = new SpeechSynthesisUtterance(chunks[idx]);
-        if (chosenVoice) {
+        activeUtteranceRef.current = utterance;
+
+        if (allowVoiceFallback && chosenVoice) {
           utterance.voice = chosenVoice;
           utterance.lang = chosenVoice.lang;
         } else {
@@ -168,20 +187,39 @@ export function SpeechProvider({ children }: { children: ReactNode }) {
 
         utterance.onend = () => {
           if (seqRef.current !== currentSeq) return;
-          speakChunkAt(idx + 1);
+          speakChunkAt(idx + 1, allowVoiceFallback);
         };
-        utterance.onerror = () => {
+        utterance.onerror = (event) => {
           if (seqRef.current !== currentSeq) return;
+          const errCode = (event as SpeechSynthesisErrorEvent | undefined)?.error;
+          if (errCode === 'canceled' || errCode === 'interrupted') {
+            return;
+          }
+          if (allowVoiceFallback && chosenVoice) {
+            speakChunkAt(idx, false);
+            return;
+          }
+          activeUtteranceRef.current = null;
           setIsSpeaking(false);
           setActiveSpeechId(null);
         };
 
+        if (synth.paused) {
+          synth.resume();
+        }
         synth.speak(utterance);
       };
 
-      speakChunkAt(0);
+      if (wasActive) {
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          speakChunkAt(0, true);
+        }, 60);
+      } else {
+        speakChunkAt(0, true);
+      }
     },
-    [rate, selectedVoiceURI, supported, voices],
+    [clearPendingTimer, rate, selectedVoiceURI, supported, voices],
   );
 
   const toggleSpeak = useCallback(
