@@ -116,6 +116,10 @@ function AppShell() {
     stopSpeech();
   }, [activeRoute, activeGrade, parentSelectedGrade, parentPage, isTeacherRoute, isKioskMode, user, stopSpeech]);
 
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [parentSelectedGrade, parentPage, activeRoute, isTeacherRoute]);
+
   if (firestoreError) {
     throw firestoreError;
   }
