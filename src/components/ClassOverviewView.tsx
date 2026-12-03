@@ -516,7 +516,7 @@ export function ClassOverviewView({
                               type="text"
                               value={codeDraft}
                               onChange={(e) => setCodeDraft(normalizeStudentCode(e.target.value))}
-                              placeholder="e.g. K7M4P2"
+                              placeholder="e.g. K7M"
                               maxLength={16}
                               className="w-24 rounded border border-slate-300 px-2 py-1 font-mono-tabular text-xs font-bold uppercase text-slate-900 focus:border-[#1E3A6D] focus:outline-none"
                             />

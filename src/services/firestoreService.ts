@@ -479,7 +479,7 @@ export async function assignStudentCodeInFirestore(params: {
   if (requestedCode !== undefined && requestedCode.trim().length > 0) {
     nextCode = normalizeStudentCode(requestedCode);
     if (!isValidStudentCodeFormat(nextCode)) {
-      throw new Error('Code must be 4 to 16 characters using letters and numbers (e.g. K7M4P2).');
+      throw new Error('Code must be 3 to 16 characters using letters and numbers (e.g. K7M).');
     }
     if (existingCodes && existingCodes.has(nextCode) && student.studentCode !== nextCode) {
       throw new Error(`Code ${nextCode} is already assigned to another student.`);

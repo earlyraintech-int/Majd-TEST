@@ -41,7 +41,7 @@ export function normalizeStudentCode(raw: string): string {
 }
 
 export function isValidStudentCodeFormat(code: string): boolean {
-  return /^[A-Z0-9\-]{4,16}$/.test(code);
+  return /^[A-Z0-9\-]{3,16}$/.test(code);
 }
 
 export function generateSimpleStudentCode(existingCodes?: Set<string>): string {
@@ -195,7 +195,7 @@ export async function recordStudentPortalActivity(params: {
 export async function verifyAndLinkStudentCode(rawCode: string): Promise<LinkedStudentSession> {
   const normalized = normalizeStudentCode(rawCode);
   if (!isValidStudentCodeFormat(normalized)) {
-    throw new Error('Please enter a valid 4 to 16 character student code (letters and numbers).');
+    throw new Error('Please enter a valid 3 to 16 character student code (letters and numbers).');
   }
 
   let snap;

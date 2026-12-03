@@ -429,7 +429,7 @@ export function WeaknessAnalyticsView({
                     type="text"
                     value={codeDraft}
                     onChange={(e) => setCodeDraft(normalizeStudentCode(e.target.value))}
-                    placeholder="e.g. K7M4P2"
+                    placeholder="e.g. K7M"
                     maxLength={16}
                     className="min-h-[34px] w-32 rounded-lg border border-slate-300 bg-white px-2.5 font-mono-tabular text-xs font-bold uppercase text-slate-900 focus:border-[#1E3A6D] focus:outline-none"
                   />

@@ -15,7 +15,7 @@ service cloud.firestore {
     }
 
     function isValidStudentCode(code) {
-      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
+      return code is string && code.size() >= 3 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
     }
 
     function incoming() {

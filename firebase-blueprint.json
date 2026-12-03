@@ -27,7 +27,7 @@
         },
         "studentCode": {
           "type": "string",
-          "minLength": 4,
+          "minLength": 3,
           "maxLength": 16,
           "pattern": "^[A-Z0-9\\-]+$",
           "description": "Simple assigned uppercase access code for tracking usage on the parent/student portal."
@@ -211,7 +211,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "minLength": 4,
+          "minLength": 3,
           "maxLength": 16,
           "pattern": "^[A-Z0-9\\-]+$",
           "description": "Assigned uppercase student tracking code."
@@ -328,7 +328,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "minLength": 4,
+          "minLength": 3,
           "maxLength": 16,
           "pattern": "^[A-Z0-9\\-]+$",
           "description": "Parent student code."

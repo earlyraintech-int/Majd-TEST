@@ -347,7 +347,7 @@ export function ParentPortalView({
                         setCodeInput(normalizeStudentCode(e.target.value));
                         if (codeError) setCodeError('');
                       }}
-                      placeholder="Enter code (e.g. K7M4P2)"
+                      placeholder="Enter code (e.g. K7M)"
                       maxLength={16}
                       aria-label="Student tracking code"
                       className="min-h-[38px] w-48 rounded-lg border border-slate-300 bg-white px-3 font-mono-tabular text-sm font-bold tracking-wider text-slate-900 uppercase placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none"
@@ -478,7 +478,7 @@ export function ParentPortalView({
                     setCodeInput(normalizeStudentCode(e.target.value));
                     if (codeError) setCodeError('');
                   }}
-                  placeholder="e.g. K7M4P2"
+                  placeholder="e.g. K7M"
                   maxLength={16}
                   className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-4 font-mono-tabular text-lg font-bold tracking-widest text-slate-900 uppercase placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none"
                 />
@@ -606,7 +606,7 @@ export function ParentPortalView({
                 setCodeInput(normalizeStudentCode(e.target.value));
                 if (codeError) setCodeError('');
               }}
-              placeholder="Code (e.g. K7M4P2)"
+              placeholder="Code (e.g. K7M)"
               maxLength={16}
               aria-label="Student tracking code"
               className="min-h-[34px] w-40 rounded-lg border border-slate-300 bg-white px-3 font-mono-tabular text-xs font-bold tracking-wider text-slate-900 uppercase placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none"
