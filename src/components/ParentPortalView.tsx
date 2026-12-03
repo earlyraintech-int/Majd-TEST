@@ -253,7 +253,7 @@ export function ParentPortalView({
             <p className="mx-auto max-w-xl text-sm leading-relaxed text-slate-200">
               {linkedStudent
                 ? 'Choose your grade below for colourful Practice Games, picture Revision Notes, and fun Worksheets.'
-                : 'Select your class below and enter your student code from your teacher slip to get started.'}
+                : 'Select your class below and enter your entry code from your teacher slip to get started.'}
             </p>
             <div className="pt-2 flex flex-wrap items-center justify-center gap-6 text-xs font-medium text-sky-100">
               <span className="inline-flex items-center gap-2">
@@ -349,7 +349,7 @@ export function ParentPortalView({
                       }}
                       placeholder="Enter code (e.g. K7M)"
                       maxLength={16}
-                      aria-label="Student tracking code"
+                      aria-label="Student entry code"
                       className="min-h-[38px] w-48 rounded-lg border border-slate-300 bg-white px-3 font-mono-tabular text-sm font-bold tracking-wider text-slate-900 uppercase placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none"
                     />
                     <button
@@ -443,7 +443,7 @@ export function ParentPortalView({
                       {getGradeConfig(pendingEntryGrade).label} · {getGradeConfig(pendingEntryGrade).subject}
                     </div>
                     <h2 id="class-entry-code-title" className="text-lg font-bold text-slate-900">
-                      Enter Your Student Code
+                      Enter Your Entry Code
                     </h2>
                   </div>
                 </div>
@@ -453,7 +453,7 @@ export function ParentPortalView({
                     setPendingEntryGrade(null);
                     setCodeError('');
                   }}
-                  aria-label="Close student code prompt"
+                  aria-label="Close entry code prompt"
                   className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                 >
                   <X className="h-4 w-4" />
@@ -461,13 +461,13 @@ export function ParentPortalView({
               </div>
 
               <p className="text-xs leading-relaxed text-slate-600">
-                Type the simple code from your teacher handout slip to unlock {getGradeConfig(pendingEntryGrade).label}{' '}
-                and save your practice progress on this device.
+                Type the simple entry code from your teacher handout slip to unlock{' '}
+                {getGradeConfig(pendingEntryGrade).label} and save your practice progress on this device.
               </p>
 
               <div className="space-y-2">
                 <label htmlFor="entry-student-code-input" className="block text-xs font-semibold text-slate-800">
-                  Student Code
+                  Entry Code
                 </label>
                 <input
                   id="entry-student-code-input"
@@ -585,7 +585,7 @@ export function ParentPortalView({
         </div>
       </div>
 
-      {/* Compact Student Tracking Bar inside Selected Grade */}
+      {/* Compact Student Entry Code Bar inside Selected Grade */}
       {!linkedStudent || editingCode ? (
         <form
           onSubmit={handleLinkStudentCode}
@@ -594,8 +594,8 @@ export function ParentPortalView({
           <div className="flex items-center gap-2.5 text-xs text-slate-700">
             <KeyRound className="h-4 w-4 text-[#0284C7] shrink-0" />
             <span>
-              <strong className="text-slate-900">Student Tracking Code:</strong> Enter your code to record your home
-              practice for your teacher.
+              <strong className="text-slate-900">Student Entry Code:</strong> Enter your entry code to save your home
+              practice progress for your teacher.
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -608,7 +608,7 @@ export function ParentPortalView({
               }}
               placeholder="Code (e.g. K7M)"
               maxLength={16}
-              aria-label="Student tracking code"
+              aria-label="Student entry code"
               className="min-h-[34px] w-40 rounded-lg border border-slate-300 bg-white px-3 font-mono-tabular text-xs font-bold tracking-wider text-slate-900 uppercase placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none"
             />
             <button
@@ -616,7 +616,7 @@ export function ParentPortalView({
               disabled={linkingCode || !codeInput.trim()}
               className="min-h-[34px] rounded-lg bg-[#0284C7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0369A1] disabled:opacity-50 whitespace-nowrap shrink-0"
             >
-              {linkingCode ? 'Checking...' : 'Track Me'}
+              {linkingCode ? 'Checking...' : 'Use Entry Code'}
             </button>
             {editingCode && (
               <button
@@ -638,7 +638,7 @@ export function ParentPortalView({
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-[#059669] shrink-0" />
             <span>
-              Tracking progress for <strong>{linkedStudent.studentFirstName}</strong> ({linkedStudent.classSection}) ·
+              Signed in as <strong>{linkedStudent.studentFirstName}</strong> ({linkedStudent.classSection}) · Entry
               Code <strong className="font-mono-tabular">{linkedStudent.code}</strong>
             </span>
           </div>

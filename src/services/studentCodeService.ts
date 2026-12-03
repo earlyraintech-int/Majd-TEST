@@ -234,7 +234,7 @@ export async function verifyAndLinkStudentCode(rawCode: string): Promise<LinkedS
       window.sessionStorage.setItem(SESSION_VISIT_KEY, normalized);
       void recordStudentPortalActivity({
         activityType: 'visit',
-        summary: 'Entered student tracking code on Home Portal',
+        summary: 'Entered entry code on Home Portal',
         gradeLevel: session.gradeLevel,
         starsDelta: 0,
       });

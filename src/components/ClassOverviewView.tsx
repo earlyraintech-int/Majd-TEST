@@ -378,7 +378,7 @@ export function ClassOverviewView({
           <div>
             <h2 className="text-lg font-semibold text-slate-900">Student Assessment Roster</h2>
             <p className="mt-0.5 text-xs text-slate-600">
-              View student tracking codes, home portal engagement, diagnostic scores, and individual weakness reports.
+              View student entry codes, home portal engagement, diagnostic scores, and individual weakness reports.
             </p>
           </div>
           {onGenerateMissingCodes && missingCodeCount > 0 && (
@@ -422,7 +422,7 @@ export function ClassOverviewView({
             <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-950">
               <div>
                 Remove <strong className="font-semibold">{pendingDelete.name}</strong> ({pendingDelete.classSection})?
-                This permanently deletes their student profile, tracking code, and all saved pre/post test attempts.
+                This permanently deletes their student profile, entry code, and all saved pre/post test attempts.
                 {deleteError && <div className="mt-1 font-medium text-red-700">{deleteError}</div>}
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -467,7 +467,7 @@ export function ClassOverviewView({
               <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                 <th className="py-2.5 pr-4">Student Name</th>
                 <th className="px-3 py-2.5">Class</th>
-                <th className="px-3 py-2.5">Student Code</th>
+                <th className="px-3 py-2.5">Entry Code</th>
                 <th className="px-3 py-2.5">Home Portal Use</th>
                 <th className="px-3 py-2.5 text-right">Pre-Revision</th>
                 <th className="px-3 py-2.5 text-right">Post-Revision</th>

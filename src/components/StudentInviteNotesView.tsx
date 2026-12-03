@@ -499,7 +499,7 @@ export function StudentInviteNotesView({
                         {item.studentName && (
                           <div>
                             <div className="mb-1 text-[10px] font-bold uppercase tracking-wide text-[#1E3A6D]">
-                              Your Tracking Code
+                              Your Entry Code
                             </div>
                             <div
                               className={`inline-block rounded-lg border-2 border-[#1E3A6D] bg-slate-50 font-mono-tabular font-bold tracking-widest text-[#1E3A6D] ${
@@ -532,7 +532,7 @@ export function StudentInviteNotesView({
                   <div className="flex items-center justify-between border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
                     <span>Practice Games · Revision Notes · Worksheets</span>
                     <span>
-                      {item.studentCode ? `Enter code ${item.studentCode} to track` : 'No sign-in needed'}
+                      {item.studentCode ? `Use entry code ${item.studentCode} to enter` : 'No sign-in needed'}
                     </span>
                   </div>
                 </article>

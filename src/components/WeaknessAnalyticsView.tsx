@@ -414,10 +414,10 @@ export function WeaknessAnalyticsView({
                 <KeyRound className="h-4 w-4" />
               </div>
               <div>
-                <h2 className="text-sm font-bold text-slate-900">Home Portal Tracking &amp; Student Code</h2>
+                <h2 className="text-sm font-bold text-slate-900">Home Portal Activity &amp; Entry Code</h2>
                 <p className="text-xs text-slate-600">
-                  {student.name} enters this code on <span className="font-mono-tabular">majdict.vercel.app</span> to
-                  log home practice without signing in.
+                  {student.name} enters this entry code on <span className="font-mono-tabular">majdict.vercel.app</span>{' '}
+                  to access class revision and log home practice without signing in.
                 </p>
               </div>
             </div>
