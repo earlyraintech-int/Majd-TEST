@@ -1,6 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Award, Star, Volume2, VolumeX } from 'lucide-react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Award, CheckCircle2, KeyRound, Star, Volume2, VolumeX, X } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
+import {
+  LinkedStudentSession,
+  clearLinkedStudentCode,
+  getLinkedStudentCode,
+  normalizeStudentCode,
+  subscribeActiveStudentCode,
+  trackNotesViewOncePerGrade,
+  trackSessionPortalVisitIfLinked,
+  verifyAndLinkStudentCode,
+} from '../services/studentCodeService';
 import {
   STEM_MILESTONE_BADGES,
   getKidSoundEnabled,
@@ -56,6 +66,21 @@ export function ParentPortalView({
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(getKidSoundEnabled);
   const [showGradeBadges, setShowGradeBadges] = useState(false);
 
+  // Student tracking code state (persisted per machine in localStorage)
+  const [linkedStudent, setLinkedStudent] = useState<LinkedStudentSession | null>(getLinkedStudentCode);
+  const [pendingEntryGrade, setPendingEntryGrade] = useState<GradeLevel | null>(null);
+  const [codeInput, setCodeInput] = useState('');
+  const [linkingCode, setLinkingCode] = useState(false);
+  const [codeError, setCodeError] = useState('');
+  const [editingCode, setEditingCode] = useState(false);
+
+  useEffect(() => {
+    trackSessionPortalVisitIfLinked();
+    return subscribeActiveStudentCode(() => {
+      setLinkedStudent(getLinkedStudentCode());
+    });
+  }, []);
+
   useEffect(() => {
     return subscribeKidFeedback(() => {
       setStars(getKidStars());
@@ -67,9 +92,56 @@ export function ParentPortalView({
     setSelectedStrandFilter('all');
   }, [selectedGrade]);
 
+  useEffect(() => {
+    if (!pendingEntryGrade) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingEntryGrade(null);
+        setCodeError('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingEntryGrade]);
+
   const gradeLevel = selectedGrade ?? 'grade1';
   const gradeConfig = getGradeConfig(gradeLevel);
   const { strands, units, vocabulary, questions } = gradeConfig;
+
+  useEffect(() => {
+    if (selectedGrade && activePage === 'notes' && linkedStudent) {
+      trackNotesViewOncePerGrade(gradeLevel, gradeConfig.label);
+    }
+  }, [selectedGrade, activePage, gradeLevel, gradeConfig.label, linkedStudent]);
+
+  const handleSelectGradeCard = (grade: GradeLevel) => {
+    if (linkedStudent) {
+      onSelectGrade(grade);
+      return;
+    }
+    setPendingEntryGrade(grade);
+    setCodeInput('');
+    setCodeError('');
+  };
+
+  const handleLinkStudentCode = async (e: FormEvent) => {
+    e.preventDefault();
+    if (linkingCode) return;
+    setCodeError('');
+    setLinkingCode(true);
+    try {
+      const session = await verifyAndLinkStudentCode(codeInput);
+      const targetGrade = pendingEntryGrade ? session.gradeLevel : selectedGrade ?? session.gradeLevel;
+      setCodeInput('');
+      setEditingCode(false);
+      setPendingEntryGrade(null);
+      onSelectGrade(targetGrade);
+    } catch (err) {
+      setCodeError(err instanceof Error ? err.message : 'Unable to verify student code.');
+    } finally {
+      setLinkingCode(false);
+    }
+  };
 
   const checkedChecklistIds = useMemo(() => {
     if (checkedByGrade[gradeLevel]) return checkedByGrade[gradeLevel];
@@ -179,7 +251,9 @@ export function ParentPortalView({
               Pick Your Class &amp; Start Playing!
             </h1>
             <p className="mx-auto max-w-xl text-sm leading-relaxed text-slate-200">
-              Choose your grade below for colourful Practice Games, picture Revision Notes, and fun Worksheets.
+              {linkedStudent
+                ? 'Choose your grade below for colourful Practice Games, picture Revision Notes, and fun Worksheets.'
+                : 'Select your class below and enter your student code from your teacher slip to get started.'}
             </p>
             <div className="pt-2 flex flex-wrap items-center justify-center gap-6 text-xs font-medium text-sky-100">
               <span className="inline-flex items-center gap-2">
@@ -204,6 +278,109 @@ export function ParentPortalView({
           </div>
         </div>
 
+        {/* Linked Returning Student Banner (Only shown after code is linked on this machine) */}
+        {linkedStudent && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-3.5">
+              <div className="flex items-center gap-3 text-xs sm:text-sm text-emerald-950">
+                <CheckCircle2 className="h-5 w-5 text-[#059669] shrink-0" />
+                <div>
+                  <span className="font-bold">Welcome back, {linkedStudent.studentFirstName}!</span>{' '}
+                  <span className="text-emerald-800">
+                    ({linkedStudent.classSection}) · Code{' '}
+                    <strong className="font-mono-tabular">{linkedStudent.code}</strong>
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectGrade(linkedStudent.gradeLevel)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#047857] whitespace-nowrap shrink-0"
+                >
+                  <span>Open {getGradeConfig(linkedStudent.gradeLevel).label}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingCode((prev) => !prev);
+                    setCodeInput('');
+                    setCodeError('');
+                  }}
+                  className="rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60 whitespace-nowrap shrink-0"
+                >
+                  Switch Student
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearLinkedStudentCode();
+                    setEditingCode(false);
+                    setCodeError('');
+                  }}
+                  title="Unlink code on this machine"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Clear</span>
+                </button>
+              </div>
+            </div>
+
+            {editingCode && (
+              <form
+                onSubmit={handleLinkStudentCode}
+                className="rounded-xl border border-sky-200 bg-white p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                    <KeyRound className="h-4 w-4 text-[#0284C7]" />
+                    <span>Enter another student&apos;s code for this device:</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={codeInput}
+                      onChange={(e) => {
+                        setCodeInput(normalizeStudentCode(e.target.value));
+                        if (codeError) setCodeError('');
+                      }}
+                      placeholder="Enter code (e.g. K7M4P2)"
+                      maxLength={16}
+                      aria-label="Student tracking code"
+                      className="min-h-[38px] w-48 rounded-lg border border-slate-300 bg-white px-3 font-mono-tabular text-sm font-bold tracking-wider text-slate-900 uppercase placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={linkingCode || !codeInput.trim()}
+                      className="min-h-[38px] rounded-lg bg-[#0284C7] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#0369A1] disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      {linkingCode ? 'Checking...' : 'Switch & Enter'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingCode(false);
+                        setCodeError('');
+                      }}
+                      className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+                {codeError && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700">
+                    {codeError}
+                  </div>
+                )}
+              </form>
+            )}
+          </div>
+        )}
+
         {/* 6 Colour-Coded Solid Grade Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {ALL_GRADES.map((g) => {
@@ -213,7 +390,7 @@ export function ParentPortalView({
               <button
                 key={g}
                 type="button"
-                onClick={() => onSelectGrade(g)}
+                onClick={() => handleSelectGradeCard(g)}
                 className={`group flex flex-col justify-between rounded-xl border p-6 text-left transition-all duration-150 hover:-translate-y-0.5 ${theme.cardBg}`}
               >
                 <div className="flex items-start justify-between gap-4">
@@ -234,13 +411,107 @@ export function ParentPortalView({
                 </div>
 
                 <div className={`mt-6 inline-flex items-center gap-1.5 text-xs font-semibold ${theme.ctaText}`}>
-                  <span>Start {cfg.label}</span>
+                  <span>{linkedStudent ? `Start ${cfg.label}` : `Select ${cfg.label} · Enter Code`}</span>
                   <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                 </div>
               </button>
             );
           })}
         </div>
+
+        {/* Class Entry Requirement Modal (First Load on Unlinked Machine) */}
+        {pendingEntryGrade && !linkedStudent && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="class-entry-code-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+          >
+            <form
+              onSubmit={handleLinkStudentCode}
+              className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-5"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl font-display text-lg font-bold ${GRADE_THEMES[pendingEntryGrade].badgeBg}`}
+                  >
+                    G{GRADE_THEMES[pendingEntryGrade].num}
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-500">
+                      {getGradeConfig(pendingEntryGrade).label} · {getGradeConfig(pendingEntryGrade).subject}
+                    </div>
+                    <h2 id="class-entry-code-title" className="text-lg font-bold text-slate-900">
+                      Enter Your Student Code
+                    </h2>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingEntryGrade(null);
+                    setCodeError('');
+                  }}
+                  aria-label="Close student code prompt"
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <p className="text-xs leading-relaxed text-slate-600">
+                Type the simple code from your teacher handout slip to unlock {getGradeConfig(pendingEntryGrade).label}{' '}
+                and save your practice progress on this device.
+              </p>
+
+              <div className="space-y-2">
+                <label htmlFor="entry-student-code-input" className="block text-xs font-semibold text-slate-800">
+                  Student Code
+                </label>
+                <input
+                  id="entry-student-code-input"
+                  type="text"
+                  autoFocus
+                  value={codeInput}
+                  onChange={(e) => {
+                    setCodeInput(normalizeStudentCode(e.target.value));
+                    if (codeError) setCodeError('');
+                  }}
+                  placeholder="e.g. K7M4P2"
+                  maxLength={16}
+                  className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-4 font-mono-tabular text-lg font-bold tracking-widest text-slate-900 uppercase placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none"
+                />
+                {codeError && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700">
+                    {codeError}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingEntryGrade(null);
+                    setCodeError('');
+                  }}
+                  className="min-h-[42px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  Back to Classes
+                </button>
+                <button
+                  type="submit"
+                  disabled={linkingCode || !codeInput.trim()}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#0284C7] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0369A1] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <KeyRound className="h-4 w-4" />
+                  <span>{linkingCode ? 'Checking Code...' : `Enter ${getGradeConfig(pendingEntryGrade).label}`}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* Collectible STEM Milestone Badges Shelf */}
         <StemBadgesShelf stars={stars} />
@@ -313,6 +584,100 @@ export function ParentPortalView({
           </select>
         </div>
       </div>
+
+      {/* Compact Student Tracking Bar inside Selected Grade */}
+      {!linkedStudent || editingCode ? (
+        <form
+          onSubmit={handleLinkStudentCode}
+          className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
+        >
+          <div className="flex items-center gap-2.5 text-xs text-slate-700">
+            <KeyRound className="h-4 w-4 text-[#0284C7] shrink-0" />
+            <span>
+              <strong className="text-slate-900">Student Tracking Code:</strong> Enter your code to record your home
+              practice for your teacher.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={codeInput}
+              onChange={(e) => {
+                setCodeInput(normalizeStudentCode(e.target.value));
+                if (codeError) setCodeError('');
+              }}
+              placeholder="Code (e.g. K7M4P2)"
+              maxLength={16}
+              aria-label="Student tracking code"
+              className="min-h-[34px] w-40 rounded-lg border border-slate-300 bg-white px-3 font-mono-tabular text-xs font-bold tracking-wider text-slate-900 uppercase placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={linkingCode || !codeInput.trim()}
+              className="min-h-[34px] rounded-lg bg-[#0284C7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0369A1] disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              {linkingCode ? 'Checking...' : 'Track Me'}
+            </button>
+            {editingCode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingCode(false);
+                  setCodeError('');
+                }}
+                className="min-h-[34px] rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+          {codeError && <div className="w-full text-xs font-medium text-red-700">{codeError}</div>}
+        </form>
+      ) : (
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-950">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-[#059669] shrink-0" />
+            <span>
+              Tracking progress for <strong>{linkedStudent.studentFirstName}</strong> ({linkedStudent.classSection}) ·
+              Code <strong className="font-mono-tabular">{linkedStudent.code}</strong>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {linkedStudent.gradeLevel !== gradeLevel && (
+              <button
+                type="button"
+                onClick={() => onSelectGrade(linkedStudent.gradeLevel)}
+                className="rounded-md bg-[#059669] px-2.5 py-1 font-semibold text-white hover:bg-[#047857] whitespace-nowrap shrink-0"
+              >
+                Go to {getGradeConfig(linkedStudent.gradeLevel).label}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingCode(true);
+                setCodeInput('');
+                setCodeError('');
+              }}
+              className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 font-semibold text-emerald-900 hover:bg-emerald-100/60 whitespace-nowrap shrink-0"
+            >
+              Change Code
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearLinkedStudentCode();
+                setEditingCode(false);
+                setCodeError('');
+                onSelectGrade(null);
+              }}
+              className="rounded-md border border-emerald-200 bg-white px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
 
       {showGradeBadges && <StemBadgesShelf stars={stars} compact />}
 

@@ -6,11 +6,14 @@ import { ClassOverviewView } from './components/ClassOverviewView';
 import { ParentPage, ParentPortalView } from './components/ParentPortalView';
 import { RevisionGuideView } from './components/RevisionGuideView';
 import { BrowserVoiceBar } from './components/SpeakButton';
+import { StudentInviteNotesView } from './components/StudentInviteNotesView';
 import { WeaknessAnalyticsView } from './components/WeaknessAnalyticsView';
 import { SpeechProvider, useSpeech } from './context/SpeechContext';
 import { getGradeConfig } from './data/grades';
 import { auth, googleProvider } from './firebase';
 import {
+  assignStudentCodeInFirestore,
+  backfillMissingStudentCodesInFirestore,
   createStudentInFirestore,
   deleteStudentFromFirestore,
   isUserAdmin,
@@ -22,7 +25,7 @@ import {
 import { AssessmentAttempt, AssessmentPhase, GradeLevel, StrandId, StudentRecord } from './types/assessment';
 import { getStudentGradeLevel } from './utils/analytics';
 
-type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class';
+type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class' | 'invite_notes';
 
 function isTeacherRouteFromLocation(): boolean {
   if (typeof window === 'undefined') return false;
@@ -221,6 +224,31 @@ function AppShell() {
       const remaining = gradeStudents.filter((s) => s.id !== studentId);
       setActiveStudentId(remaining[0]?.id ?? '');
     }
+  };
+
+  const handleAssignStudentCode = async (studentId: string, requestedCode?: string): Promise<string> => {
+    if (!user) {
+      throw new Error('Please sign in first.');
+    }
+    const target = students.find((s) => s.id === studentId);
+    if (!target) {
+      throw new Error('Student record not found.');
+    }
+    const existingCodes = new Set(
+      students.map((s) => s.studentCode).filter((c): c is string => Boolean(c)),
+    );
+    return assignStudentCodeInFirestore({
+      uid: user.uid,
+      isAdmin: adminMode,
+      student: target,
+      requestedCode,
+      existingCodes,
+    });
+  };
+
+  const handleGenerateMissingCodes = async (): Promise<number> => {
+    if (!user) return 0;
+    return backfillMissingStudentCodesInFirestore(user.uid, adminMode, gradeStudents);
   };
 
   const handleSeedSampleCohort = async () => {
@@ -508,6 +536,17 @@ function AppShell() {
               >
                 Class Overview
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('invite_notes')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'invite_notes'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Student Notes
+              </button>
             </nav>
           )}
 
@@ -572,6 +611,15 @@ function AppShell() {
               }`}
             >
               Class Overview
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveRoute('invite_notes')}
+              className={`py-1 whitespace-nowrap shrink-0 ${
+                activeRoute === 'invite_notes' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
+              }`}
+            >
+              Student Notes
             </button>
           </nav>
         )}
@@ -664,7 +712,11 @@ function AppShell() {
           </div>
         ) : (
           <>
-            {!isKioskMode && adminMode && gradeStudents.length === 0 && activeGradeConfig.sampleStudents.length > 0 && (
+            {!isKioskMode &&
+              adminMode &&
+              activeRoute !== 'invite_notes' &&
+              gradeStudents.length === 0 &&
+              activeGradeConfig.sampleStudents.length > 0 && (
               <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4">
                 <div className="text-xs text-slate-600">
                   <strong className="text-slate-900">{activeGradeConfig.label} Database Ready:</strong> Have students
@@ -708,6 +760,9 @@ function AppShell() {
                 onLaunchTest={handleLaunchTest}
                 onOpenRevisionStrand={handleOpenRevisionStrand}
                 onDeleteStudent={!isKioskMode ? handleDeleteStudent : undefined}
+                onAssignStudentCode={!isKioskMode ? handleAssignStudentCode : undefined}
+                teacherUid={user.uid}
+                isAdmin={adminMode}
                 isKioskMode={isKioskMode}
                 onNextStudent={() => setActiveRoute('assessment')}
                 autoPrintNonce={analyticsPrintNonce}
@@ -742,6 +797,16 @@ function AppShell() {
                   setAnalyticsPrintNonce((n) => n + 1);
                 }}
                 onDeleteStudent={handleDeleteStudent}
+                onAssignStudentCode={handleAssignStudentCode}
+                onGenerateMissingCodes={handleGenerateMissingCodes}
+              />
+            )}
+
+            {!isKioskMode && activeRoute === 'invite_notes' && (
+              <StudentInviteNotesView
+                gradeLevel={activeGrade}
+                onChangeGradeLevel={handleChangeGrade}
+                students={gradeStudents}
               />
             )}
           </>

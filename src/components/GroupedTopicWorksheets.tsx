@@ -18,6 +18,7 @@ import {
   playHappyDing,
   triggerCelebrationBurst,
 } from '../utils/kidFeedback';
+import { recordStudentPortalActivity } from '../services/studentCodeService';
 import { FlashcardIllustration } from './FlashcardIllustration';
 import { QuestionVisualCard } from './QuestionVisualCard';
 import { SpeakButton } from './SpeakButton';
@@ -130,6 +131,12 @@ export function GroupedTopicWorksheets({
       if (nextCount === groupedVocab.length) {
         addKidStars(2);
         playCelebrationFanfare();
+        void recordStudentPortalActivity({
+          activityType: 'worksheet',
+          summary: `Completed ${activeStrand?.shortTitle ?? gradeConfig.label} Vocab Match`,
+          gradeLevel,
+          starsDelta: Math.min(100, groupedVocab.length + 2),
+        });
       } else {
         playHappyDing();
       }
@@ -716,6 +723,12 @@ export function GroupedTopicWorksheets({
                   } else {
                     playGentleTryAgain();
                   }
+                  void recordStudentPortalActivity({
+                    activityType: 'worksheet',
+                    summary: `Checked ${activeStrand.shortTitle} Worksheet (${quizCorrectCount}/${groupedQuestions.length})`,
+                    gradeLevel,
+                    starsDelta: Math.min(100, quizCorrectCount),
+                  });
                 }
                 setCheckedQuiz(true);
               }}

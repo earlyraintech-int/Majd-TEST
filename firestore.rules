@@ -14,6 +14,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidStudentCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -53,6 +57,7 @@ service cloud.firestore {
           'ownerUid',
           'name',
           'gradeLevel',
+          'studentCode',
           'classSection',
           'checklistIds',
           'preScore',
@@ -71,6 +76,7 @@ service cloud.firestore {
         && isValidId(data.ownerUid)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && (!('gradeLevel' in data) || (data.gradeLevel is string && data.gradeLevel.size() == 6 && data.gradeLevel in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']))
+        && (!('studentCode' in data) || isValidStudentCode(data.studentCode))
         && data.classSection is string
         && data.classSection.size() == 8
         && data.classSection in ['Grade 1A', 'Grade 1B', 'Grade 1C', 'Grade 2A', 'Grade 2B', 'Grade 2C', 'Grade 3A', 'Grade 3B', 'Grade 3C', 'Grade 4A', 'Grade 4B', 'Grade 4C', 'Grade 5A', 'Grade 5B', 'Grade 5C', 'Grade 6A', 'Grade 6B', 'Grade 6C']
@@ -136,6 +142,95 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStudentCodeDoc(data, code) {
+      return data.keys().hasAll([
+          'code',
+          'studentId',
+          'ownerUid',
+          'studentFirstName',
+          'gradeLevel',
+          'classSection',
+          'active',
+          'starsEarned',
+          'portalVisits',
+          'gamesCompleted',
+          'worksheetsCompleted',
+          'notesViewed',
+          'flashcardsReviewed',
+          'lastActivityLabel',
+          'lastActivityAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'studentId',
+          'ownerUid',
+          'studentFirstName',
+          'gradeLevel',
+          'classSection',
+          'active',
+          'starsEarned',
+          'portalVisits',
+          'gamesCompleted',
+          'worksheetsCompleted',
+          'notesViewed',
+          'flashcardsReviewed',
+          'lastActivityLabel',
+          'lastActivityAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidStudentCode(data.code) && data.code == code
+        && isValidId(data.studentId)
+        && isValidId(data.ownerUid)
+        && data.studentFirstName is string && data.studentFirstName.size() >= 2 && data.studentFirstName.size() <= 80
+        && data.gradeLevel is string && data.gradeLevel.size() == 6 && data.gradeLevel in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+        && data.classSection is string
+        && data.classSection.size() == 8
+        && data.classSection in ['Grade 1A', 'Grade 1B', 'Grade 1C', 'Grade 2A', 'Grade 2B', 'Grade 2C', 'Grade 3A', 'Grade 3B', 'Grade 3C', 'Grade 4A', 'Grade 4B', 'Grade 4C', 'Grade 5A', 'Grade 5B', 'Grade 5C', 'Grade 6A', 'Grade 6B', 'Grade 6C']
+        && data.active is bool
+        && data.starsEarned is int && data.starsEarned >= 0 && data.starsEarned <= 100000
+        && data.portalVisits is int && data.portalVisits >= 0 && data.portalVisits <= 100000
+        && data.gamesCompleted is int && data.gamesCompleted >= 0 && data.gamesCompleted <= 100000
+        && data.worksheetsCompleted is int && data.worksheetsCompleted >= 0 && data.worksheetsCompleted <= 100000
+        && data.notesViewed is int && data.notesViewed >= 0 && data.notesViewed <= 100000
+        && data.flashcardsReviewed is int && data.flashcardsReviewed >= 0 && data.flashcardsReviewed <= 100000
+        && data.lastActivityLabel is string && data.lastActivityLabel.size() <= 120
+        && data.lastActivityAt is string && data.lastActivityAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data, code) {
+      return data.keys().hasAll([
+          'code',
+          'ownerUid',
+          'activityType',
+          'summary',
+          'gradeLevel',
+          'starsDelta',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'ownerUid',
+          'activityType',
+          'summary',
+          'gradeLevel',
+          'starsDelta',
+          'createdAt'
+        ])
+        && isValidStudentCode(data.code) && data.code == code
+        && isValidId(data.ownerUid)
+        && data.activityType is string && data.activityType.size() >= 4 && data.activityType.size() <= 9
+        && data.activityType in ['visit', 'game', 'flashcard', 'worksheet', 'notes']
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 120
+        && data.gradeLevel is string && data.gradeLevel.size() == 6 && data.gradeLevel in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+        && data.starsDelta is int && data.starsDelta >= 0 && data.starsDelta <= 100
+        && data.createdAt is timestamp;
+    }
+
     // -----------------------------------------------------------------------
     // Collection Rules
     // -----------------------------------------------------------------------
@@ -176,7 +271,9 @@ service cloud.firestore {
               // Action: Record Post-Revision Summary
               incoming().diff(existing()).affectedKeys().hasOnly(['postScore', 'postTotal', 'postPercentage', 'postDurationSeconds', 'postCompletedAt', 'updatedAt']) ||
               // Action: Update Student Profile Details
-              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'classSection', 'gradeLevel', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'classSection', 'gradeLevel', 'updatedAt']) ||
+              // Action: Assign or Update Student Portal Code
+              incoming().diff(existing()).affectedKeys().hasOnly(['studentCode', 'updatedAt'])
             )
           )
         );
@@ -240,6 +337,94 @@ service cloud.firestore {
             existing().ownerUid == request.auth.uid ||
             get(/databases/$(database)/documents/students/$(studentId)).data.ownerUid == request.auth.uid
           );
+      }
+    }
+
+    match /studentCodes/{code} {
+      allow get: if isValidStudentCode(code) && (
+        (isVerifiedUser() && (isAdmin() || existing().ownerUid == request.auth.uid)) ||
+        existing().active == true
+      );
+
+      allow list: if isVerifiedUser()
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
+
+      allow create: if isValidStudentCode(code)
+        && isVerifiedUser()
+        && isValidStudentCodeDoc(incoming(), code)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/students/$(incoming().studentId)).data.ownerUid == request.auth.uid
+        );
+
+      allow update: if isValidStudentCode(code)
+        && isValidStudentCodeDoc(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().studentId == existing().studentId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isVerifiedUser() && (isAdmin() || existing().ownerUid == request.auth.uid)) ||
+          (
+            existing().active == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'starsEarned',
+              'portalVisits',
+              'gamesCompleted',
+              'worksheetsCompleted',
+              'notesViewed',
+              'flashcardsReviewed',
+              'lastActivityLabel',
+              'lastActivityAt',
+              'updatedAt'
+            ]) &&
+            incoming().starsEarned >= existing().starsEarned &&
+            incoming().starsEarned <= existing().starsEarned + 100 &&
+            incoming().portalVisits >= existing().portalVisits &&
+            incoming().portalVisits <= existing().portalVisits + 1 &&
+            incoming().gamesCompleted >= existing().gamesCompleted &&
+            incoming().gamesCompleted <= existing().gamesCompleted + 1 &&
+            incoming().worksheetsCompleted >= existing().worksheetsCompleted &&
+            incoming().worksheetsCompleted <= existing().worksheetsCompleted + 1 &&
+            incoming().notesViewed >= existing().notesViewed &&
+            incoming().notesViewed <= existing().notesViewed + 1 &&
+            incoming().flashcardsReviewed >= existing().flashcardsReviewed &&
+            incoming().flashcardsReviewed <= existing().flashcardsReviewed + 1
+          )
+        );
+
+      allow delete: if isValidStudentCode(code)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
+
+      match /activityLogs/{logId} {
+        allow get: if isValidStudentCode(code)
+          && isValidId(logId)
+          && isVerifiedUser()
+          && (isAdmin() || existing().ownerUid == request.auth.uid);
+
+        allow list: if isVerifiedUser()
+          && (isAdmin() || existing().ownerUid == request.auth.uid);
+
+        allow create: if isValidStudentCode(code)
+          && isValidId(logId)
+          && isValidActivityLog(incoming(), code)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/studentCodes/$(code))
+          && get(/databases/$(database)/documents/studentCodes/$(code)).data.active == true
+          && incoming().ownerUid == get(/databases/$(database)/documents/studentCodes/$(code)).data.ownerUid;
+
+        allow update: if false;
+
+        allow delete: if isValidStudentCode(code)
+          && isValidId(logId)
+          && isVerifiedUser()
+          && (isAdmin() || existing().ownerUid == request.auth.uid);
       }
     }
   }

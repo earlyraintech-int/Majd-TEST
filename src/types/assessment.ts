@@ -150,11 +150,44 @@ export interface AssessmentAttempt {
   percentage: number;
 }
 
+export type PortalActivityType = 'visit' | 'game' | 'flashcard' | 'worksheet' | 'notes';
+
+export interface StudentCodeStats {
+  code: string;
+  studentId: string;
+  ownerUid: string;
+  studentFirstName: string;
+  gradeLevel: GradeLevel;
+  classSection: string;
+  active: boolean;
+  starsEarned: number;
+  portalVisits: number;
+  gamesCompleted: number;
+  worksheetsCompleted: number;
+  notesViewed: number;
+  flashcardsReviewed: number;
+  lastActivityLabel: string;
+  lastActivityAt: string;
+}
+
+export interface PortalActivityLogItem {
+  id: string;
+  code: string;
+  ownerUid: string;
+  activityType: PortalActivityType;
+  summary: string;
+  gradeLevel: GradeLevel;
+  starsDelta: number;
+  createdAtIso: string;
+}
+
 export interface StudentRecord {
   id: string;
   name: string;
   gradeLevel?: GradeLevel;
   classSection: string;
+  studentCode?: string;
+  portalStats?: StudentCodeStats;
   preAttempt?: AssessmentAttempt;
   postAttempt?: AssessmentAttempt;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Download, Printer, Search, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Download, KeyRound, Printer, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
+import { normalizeStudentCode } from '../services/studentCodeService';
 import { GradeLevel, StudentRecord } from '../types/assessment';
 import { computeCohortSummary, computeStrandBreakdowns } from '../utils/analytics';
 import { CohortAnalyticsGraphs } from './AnalyticsGraphs';
@@ -13,6 +14,8 @@ interface ClassOverviewViewProps {
   onInspectStudent: (studentId: string) => void;
   onPrintStudent?: (studentId: string) => void;
   onDeleteStudent?: (studentId: string) => Promise<void>;
+  onAssignStudentCode?: (studentId: string, requestedCode?: string) => Promise<string>;
+  onGenerateMissingCodes?: () => Promise<number>;
 }
 
 export function ClassOverviewView({
@@ -22,12 +25,19 @@ export function ClassOverviewView({
   onInspectStudent,
   onPrintStudent,
   onDeleteStudent,
+  onAssignStudentCode,
+  onGenerateMissingCodes,
 }: ClassOverviewViewProps) {
   const [sectionFilter, setSectionFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState('');
+  const [editingCodeId, setEditingCodeId] = useState<string | null>(null);
+  const [codeDraft, setCodeDraft] = useState('');
+  const [savingCodeId, setSavingCodeId] = useState<string | null>(null);
+  const [codeError, setCodeError] = useState('');
+  const [generatingCodes, setGeneratingCodes] = useState(false);
 
   const gradeConfig = getGradeConfig(gradeLevel);
 
@@ -35,7 +45,14 @@ export function ClassOverviewView({
     setSectionFilter('all');
     setConfirmDeleteId(null);
     setDeleteError('');
+    setEditingCodeId(null);
+    setCodeError('');
   }, [gradeLevel]);
+
+  const missingCodeCount = useMemo(
+    () => students.filter((s) => !s.studentCode || !s.portalStats).length,
+    [students],
+  );
 
   const sections = useMemo(() => {
     const unique = Array.from(new Set(students.map((s) => s.classSection))).sort();
@@ -59,6 +76,10 @@ export function ClassOverviewView({
       'Student Name',
       'Grade',
       'Class Section',
+      'Student Code',
+      'Home Visits',
+      'Home Activities',
+      'Portal Stars',
       'Pre-Revision %',
       'Post-Revision %',
       'Learning Gain %',
@@ -71,10 +92,18 @@ export function ClassOverviewView({
       const post = s.postAttempt ? `${s.postAttempt.percentage}%` : 'Pending';
       const gain =
         s.preAttempt && s.postAttempt ? `${s.postAttempt.percentage - s.preAttempt.percentage}%` : 'Pending';
+      const stats = s.portalStats;
+      const activities = stats
+        ? stats.gamesCompleted + stats.flashcardsReviewed + stats.worksheetsCompleted + stats.notesViewed
+        : 0;
       return [
         `"${s.name}"`,
         `"${gradeConfig.label}"`,
         `"${s.classSection}"`,
+        `"${s.studentCode ?? ''}"`,
+        stats ? stats.portalVisits : 0,
+        activities,
+        stats ? stats.starsEarned : 0,
         pre,
         post,
         gain,
@@ -345,12 +374,45 @@ export function ClassOverviewView({
 
       {/* Individual Student Roster Table */}
       <div className="rounded-xl border border-slate-200 bg-white p-6">
-        <div className="border-b border-slate-200 pb-4">
-          <h2 className="text-lg font-semibold text-slate-900">Student Assessment Roster</h2>
-          <p className="mt-0.5 text-xs text-slate-600">
-            Select any student to inspect their missed questions, exact topic weaknesses, and personalized revision plan.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900">Student Assessment Roster</h2>
+            <p className="mt-0.5 text-xs text-slate-600">
+              View student tracking codes, home portal engagement, diagnostic scores, and individual weakness reports.
+            </p>
+          </div>
+          {onGenerateMissingCodes && missingCodeCount > 0 && (
+            <button
+              type="button"
+              disabled={generatingCodes}
+              onClick={async () => {
+                setGeneratingCodes(true);
+                setCodeError('');
+                try {
+                  await onGenerateMissingCodes();
+                } catch (err) {
+                  setCodeError(err instanceof Error ? err.message : 'Unable to generate student codes.');
+                } finally {
+                  setGeneratingCodes(false);
+                }
+              }}
+              className="no-print inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-[#0369A1] hover:bg-sky-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>
+                {generatingCodes
+                  ? 'Generating Codes...'
+                  : `Generate Missing Codes (${missingCodeCount})`}
+              </span>
+            </button>
+          )}
         </div>
+
+        {codeError && (
+          <div className="no-print mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
+            {codeError}
+          </div>
+        )}
 
         {(() => {
           const pendingDelete = confirmDeleteId ? students.find((s) => s.id === confirmDeleteId) : undefined;
@@ -360,7 +422,7 @@ export function ClassOverviewView({
             <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-950">
               <div>
                 Remove <strong className="font-semibold">{pendingDelete.name}</strong> ({pendingDelete.classSection})?
-                This permanently deletes their student profile and all saved pre/post test attempts.
+                This permanently deletes their student profile, tracking code, and all saved pre/post test attempts.
                 {deleteError && <div className="mt-1 font-medium text-red-700">{deleteError}</div>}
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -404,18 +466,20 @@ export function ClassOverviewView({
             <thead>
               <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
                 <th className="py-2.5 pr-4">Student Name</th>
-                <th className="px-4 py-2.5">Class</th>
-                <th className="px-4 py-2.5 text-right">Pre-Revision</th>
-                <th className="px-4 py-2.5 text-right">Post-Revision</th>
-                <th className="px-4 py-2.5 text-right">Gain</th>
-                <th className="px-4 py-2.5">Weakest Area</th>
+                <th className="px-3 py-2.5">Class</th>
+                <th className="px-3 py-2.5">Student Code</th>
+                <th className="px-3 py-2.5">Home Portal Use</th>
+                <th className="px-3 py-2.5 text-right">Pre-Revision</th>
+                <th className="px-3 py-2.5 text-right">Post-Revision</th>
+                <th className="px-3 py-2.5 text-right">Gain</th>
+                <th className="px-3 py-2.5">Weakest Area</th>
                 <th className="no-print py-2.5 pl-4 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {sectionStudents.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-sm text-slate-500">
+                  <td colSpan={9} className="py-8 text-center text-sm text-slate-500">
                     No students match the current filter.
                   </td>
                 </tr>
@@ -427,6 +491,16 @@ export function ClassOverviewView({
                   const post = student.postAttempt?.percentage ?? null;
                   const gain = pre !== null && post !== null ? post - pre : null;
                   const isTargetDelete = confirmDeleteId === student.id;
+                  const isEditingCode = editingCodeId === student.id;
+                  const isSavingCode = savingCodeId === student.id;
+                  const stats = student.portalStats;
+                  const totalActivities = stats
+                    ? stats.gamesCompleted +
+                      stats.flashcardsReviewed +
+                      stats.worksheetsCompleted +
+                      stats.notesViewed
+                    : 0;
+                  const hasPortalUse = Boolean(stats && (stats.portalVisits > 0 || totalActivities > 0));
 
                   return (
                     <tr
@@ -434,21 +508,117 @@ export function ClassOverviewView({
                       className={`print-break-inside-avoid ${isTargetDelete ? 'bg-red-50/50' : 'hover:bg-slate-50/70'}`}
                     >
                       <td className="py-3 pr-4 font-semibold text-slate-900">{student.name}</td>
-                      <td className="px-4 py-3 text-xs text-slate-600">{student.classSection}</td>
-                      <td className="px-4 py-3 text-right font-mono-tabular text-slate-700">
+                      <td className="px-3 py-3 text-xs text-slate-600 whitespace-nowrap">{student.classSection}</td>
+                      <td className="px-3 py-3 text-xs">
+                        {isEditingCode && onAssignStudentCode ? (
+                          <div className="no-print flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={codeDraft}
+                              onChange={(e) => setCodeDraft(normalizeStudentCode(e.target.value))}
+                              placeholder="e.g. K7M4P2"
+                              maxLength={16}
+                              className="w-24 rounded border border-slate-300 px-2 py-1 font-mono-tabular text-xs font-bold uppercase text-slate-900 focus:border-[#1E3A6D] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={isSavingCode}
+                              onClick={async () => {
+                                setSavingCodeId(student.id);
+                                setCodeError('');
+                                try {
+                                  await onAssignStudentCode(student.id, codeDraft);
+                                  setEditingCodeId(null);
+                                } catch (err) {
+                                  setCodeError(err instanceof Error ? err.message : 'Unable to save code.');
+                                } finally {
+                                  setSavingCodeId(null);
+                                }
+                              }}
+                              className="rounded bg-[#1E3A6D] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#162C54] disabled:opacity-50"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSavingCode}
+                              title="Generate random code"
+                              onClick={async () => {
+                                setSavingCodeId(student.id);
+                                setCodeError('');
+                                try {
+                                  await onAssignStudentCode(student.id);
+                                  setEditingCodeId(null);
+                                } catch (err) {
+                                  setCodeError(err instanceof Error ? err.message : 'Unable to generate code.');
+                                } finally {
+                                  setSavingCodeId(null);
+                                }
+                              }}
+                              className="rounded border border-slate-300 bg-white p-1 text-slate-700 hover:bg-slate-50"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingCodeId(null)}
+                              className="rounded px-1.5 py-1 text-[11px] text-slate-500 hover:text-slate-800"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 whitespace-nowrap">
+                            <span className="font-mono-tabular font-bold tracking-wider text-[#1E3A6D]">
+                              {student.studentCode ?? '—'}
+                            </span>
+                            {onAssignStudentCode && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCodeId(student.id);
+                                  setCodeDraft(student.studentCode ?? '');
+                                  setCodeError('');
+                                }}
+                                className="no-print text-[11px] font-medium text-sky-700 hover:underline"
+                              >
+                                {student.studentCode ? 'Edit' : 'Assign'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-xs">
+                        {hasPortalUse && stats ? (
+                          <div className="space-y-0.5">
+                            <div className="font-mono-tabular font-semibold text-emerald-800 whitespace-nowrap">
+                              {stats.portalVisits} {stats.portalVisits === 1 ? 'visit' : 'visits'} · {totalActivities}{' '}
+                              {totalActivities === 1 ? 'activity' : 'activities'} · {stats.starsEarned}★
+                            </div>
+                            {stats.lastActivityLabel && (
+                              <div className="max-w-[180px] truncate text-[11px] text-slate-500">
+                                {stats.lastActivityLabel}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">Not used yet</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono-tabular text-slate-700">
                         {pre !== null ? `${pre}%` : 'Pending'}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono-tabular font-semibold text-slate-900">
+                      <td className="px-3 py-3 text-right font-mono-tabular font-semibold text-slate-900">
                         {post !== null ? `${post}%` : 'Pending'}
                       </td>
                       <td
-                        className={`px-4 py-3 text-right font-mono-tabular font-semibold ${
+                        className={`px-3 py-3 text-right font-mono-tabular font-semibold ${
                           gain === null ? 'text-slate-400' : gain >= 0 ? 'text-emerald-700' : 'text-red-700'
                         }`}
                       >
                         {gain === null ? '—' : `${gain >= 0 ? '+' : ''}${gain}%`}
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-700">
+                      <td className="px-3 py-3 text-xs text-slate-700">
                         {student.preAttempt || student.postAttempt
                           ? weakest.latestPercentage < 80
                             ? `${weakest.strand.shortTitle} (${weakest.latestPercentage}%)`

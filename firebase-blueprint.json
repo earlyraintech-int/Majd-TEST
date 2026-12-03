@@ -25,6 +25,13 @@
           "maxLength": 6,
           "description": "Grade level identifier (grade1 through grade6)."
         },
+        "studentCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Simple assigned uppercase access code for tracking usage on the parent/student portal."
+        },
         "classSection": {
           "type": "string",
           "enum": ["Grade 1A", "Grade 1B", "Grade 1C", "Grade 2A", "Grade 2B", "Grade 2C", "Grade 3A", "Grade 3B", "Grade 3C", "Grade 4A", "Grade 4B", "Grade 4C", "Grade 5A", "Grade 5B", "Grade 5C", "Grade 6A", "Grade 6B", "Grade 6C"],
@@ -196,6 +203,174 @@
         }
       },
       "required": ["role", "createdAt"]
+    },
+    "StudentCodeTracker": {
+      "title": "StudentCodeTracker",
+      "description": "Code-keyed student practice tracker for the open parent and student home portal.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Assigned uppercase student tracking code."
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Linked student profile document ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning teacher."
+        },
+        "studentFirstName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Student display name shown when code is entered."
+        },
+        "gradeLevel": {
+          "type": "string",
+          "enum": ["grade1", "grade2", "grade3", "grade4", "grade5", "grade6"],
+          "minLength": 6,
+          "maxLength": 6,
+          "description": "Grade level identifier."
+        },
+        "classSection": {
+          "type": "string",
+          "enum": ["Grade 1A", "Grade 1B", "Grade 1C", "Grade 2A", "Grade 2B", "Grade 2C", "Grade 3A", "Grade 3B", "Grade 3C", "Grade 4A", "Grade 4B", "Grade 4C", "Grade 5A", "Grade 5B", "Grade 5C", "Grade 6A", "Grade 6B", "Grade 6C"],
+          "minLength": 8,
+          "maxLength": 8,
+          "description": "Class section at Majd International School."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this code is currently active for student tracking."
+        },
+        "starsEarned": {
+          "type": "integer",
+          "description": "Total stars earned on the home portal under this code."
+        },
+        "portalVisits": {
+          "type": "integer",
+          "description": "Total home portal sessions started with this code."
+        },
+        "gamesCompleted": {
+          "type": "integer",
+          "description": "Total practice games completed with this code."
+        },
+        "worksheetsCompleted": {
+          "type": "integer",
+          "description": "Total topic worksheets checked or matched with this code."
+        },
+        "notesViewed": {
+          "type": "integer",
+          "description": "Total revision note sessions or checklist items completed."
+        },
+        "flashcardsReviewed": {
+          "type": "integer",
+          "description": "Total flashcard decks completed with this code."
+        },
+        "lastActivityLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Short summary of the student's latest home portal activity."
+        },
+        "lastActivityAt": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "ISO timestamp of the latest tracked activity."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when code was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when tracker was last updated."
+        }
+      },
+      "required": [
+        "code",
+        "studentId",
+        "ownerUid",
+        "studentFirstName",
+        "gradeLevel",
+        "classSection",
+        "active",
+        "starsEarned",
+        "portalVisits",
+        "gamesCompleted",
+        "worksheetsCompleted",
+        "notesViewed",
+        "flashcardsReviewed",
+        "lastActivityLabel",
+        "lastActivityAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PortalActivityLog": {
+      "title": "PortalActivityLog",
+      "description": "Append-only home portal activity event logged under a student code.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Parent student code."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning teacher."
+        },
+        "activityType": {
+          "type": "string",
+          "enum": ["visit", "game", "flashcard", "worksheet", "notes"],
+          "minLength": 4,
+          "maxLength": 9,
+          "description": "Category of home portal usage."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Human-readable activity summary."
+        },
+        "gradeLevel": {
+          "type": "string",
+          "enum": ["grade1", "grade2", "grade3", "grade4", "grade5", "grade6"],
+          "minLength": 6,
+          "maxLength": 6,
+          "description": "Grade level practiced."
+        },
+        "starsDelta": {
+          "type": "integer",
+          "description": "Stars earned during this event (0 to 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the event."
+        }
+      },
+      "required": ["code", "ownerUid", "activityType", "summary", "gradeLevel", "starsDelta", "createdAt"]
     }
   },
   "firestore": {
@@ -206,6 +381,14 @@
     "/students/{studentId}/attempts/{attemptId}": {
       "schema": { "$ref": "#/entities/AssessmentAttemptDoc" },
       "description": "Individual Pre-Revision and Post-Revision attempt records owned by the parent student."
+    },
+    "/studentCodes/{code}": {
+      "schema": { "$ref": "#/entities/StudentCodeTracker" },
+      "description": "Simple code-keyed usage tracker for students practicing on the open home portal."
+    },
+    "/studentCodes/{code}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/PortalActivityLog" },
+      "description": "Recent home portal activity log entries recorded under a student code."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRoleDoc" },

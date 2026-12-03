@@ -4,6 +4,7 @@ import { getGradeConfig } from '../data/grades';
 import { GradeLevel, StrandId, StudentRecord } from '../types/assessment';
 import { computeStrandBreakdowns } from '../utils/analytics';
 import { addKidStars, playCelebrationFanfare, playHappyDing } from '../utils/kidFeedback';
+import { recordStudentPortalActivity } from '../services/studentCodeService';
 import { FlashcardIllustration } from './FlashcardIllustration';
 import { GroupedTopicWorksheets } from './GroupedTopicWorksheets';
 import { InteractivePracticeDeck } from './InteractivePracticeDeck';
@@ -565,6 +566,12 @@ export function RevisionGuideView({
                           } else {
                             playHappyDing();
                           }
+                          void recordStudentPortalActivity({
+                            activityType: 'notes',
+                            summary: `Checked ${gradeConfig.label} Unit ${item.unitNumber} checklist`,
+                            gradeLevel,
+                            starsDelta: 1,
+                          });
                         }
                         onToggleChecklistItem(item.id);
                       }}

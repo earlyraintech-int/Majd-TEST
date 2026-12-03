@@ -3,17 +3,28 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowUpRight,
-  BookOpen,
+  Check,
   CheckCircle2,
-  ListChecks,
+  Copy,
+  KeyRound,
   Play,
   Printer,
+  RefreshCw,
   Trash2,
   UserPlus,
-  XCircle,
 } from 'lucide-react';
-import { getGradeConfig, getQuestionsByGradeAndPhase } from '../data/grades';
-import { AssessmentPhase, GradeLevel, MasteryStatus, StrandId, StudentRecord } from '../types/assessment';
+import { getGradeConfig } from '../data/grades';
+import { subscribeStudentActivityLogs } from '../services/firestoreService';
+import { normalizeStudentCode } from '../services/studentCodeService';
+import {
+  AssessmentPhase,
+  GradeLevel,
+  MasteryStatus,
+  PortalActivityLogItem,
+  PortalActivityType,
+  StrandId,
+  StudentRecord,
+} from '../types/assessment';
 import { computeStrandBreakdowns, getMasteryLabel, getStudentGradeLevel } from '../utils/analytics';
 import { StudentAnalyticsGraphs } from './AnalyticsGraphs';
 import { SpeakButton } from './SpeakButton';
@@ -30,7 +41,18 @@ interface WeaknessAnalyticsViewProps {
   onNextStudent?: () => void;
   autoPrintNonce?: number;
   onDeleteStudent?: (studentId: string) => Promise<void>;
+  onAssignStudentCode?: (studentId: string, requestedCode?: string) => Promise<string>;
+  teacherUid?: string;
+  isAdmin?: boolean;
 }
+
+const ACTIVITY_TYPE_LABELS: Record<PortalActivityType, string> = {
+  visit: 'Portal Visit',
+  game: 'Practice Game',
+  flashcard: 'Flashcards',
+  worksheet: 'Worksheet',
+  notes: 'Revision Notes',
+};
 
 function StatusIndicator({ status }: { status: MasteryStatus }) {
   if (status === 'mastered') {
@@ -69,17 +91,27 @@ export function WeaknessAnalyticsView({
   onNextStudent,
   autoPrintNonce = 0,
   onDeleteStudent,
+  onAssignStudentCode,
+  teacherUid = '',
+  isAdmin = false,
 }: WeaknessAnalyticsViewProps) {
-  const [reviewMode, setReviewMode] = useState<'weaknesses' | 'full_test'>('weaknesses');
-  const [inspectedPhase, setInspectedPhase] = useState<AssessmentPhase>('pre');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [activityLogs, setActivityLogs] = useState<PortalActivityLogItem[]>([]);
+  const [editingCode, setEditingCode] = useState(false);
+  const [codeDraft, setCodeDraft] = useState('');
+  const [savingCode, setSavingCode] = useState(false);
+  const [codeError, setCodeError] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
   const lastAutoPrintNonceRef = useRef(0);
 
   useEffect(() => {
     setConfirmingDelete(false);
     setDeleteError('');
+    setEditingCode(false);
+    setCodeError('');
+    setCopiedCode(false);
   }, [activeStudentId, gradeLevel]);
 
   useEffect(() => {
@@ -93,6 +125,14 @@ export function WeaknessAnalyticsView({
 
   const gradeConfig = getGradeConfig(gradeLevel);
   const student = students.find((s) => s.id === activeStudentId) ?? students[0];
+
+  useEffect(() => {
+    if (isKioskMode || !student?.studentCode || !teacherUid) {
+      setActivityLogs([]);
+      return undefined;
+    }
+    return subscribeStudentActivityLogs(student.studentCode, isAdmin, teacherUid, setActivityLogs);
+  }, [isKioskMode, student?.studentCode, isAdmin, teacherUid]);
 
   if (!student) {
     return (
@@ -149,15 +189,6 @@ export function WeaknessAnalyticsView({
   const prePct = student.preAttempt?.percentage ?? null;
   const postPct = student.postAttempt?.percentage ?? null;
   const gainDelta = prePct !== null && postPct !== null ? postPct - prePct : null;
-
-  const activeAttempt =
-    inspectedPhase === 'post' && student.postAttempt
-      ? student.postAttempt
-      : inspectedPhase === 'pre' && student.preAttempt
-      ? student.preAttempt
-      : student.postAttempt ?? student.preAttempt;
-
-  const activePhaseQuestions = activeAttempt ? getQuestionsByGradeAndPhase(studentGrade, activeAttempt.phase) : [];
 
   const reportDateLabel = new Date().toLocaleDateString('en-GB', {
     day: 'numeric',
@@ -375,6 +406,208 @@ export function WeaknessAnalyticsView({
         </div>
       )}
 
+      {!isKioskMode && (
+        <div className="print-break-inside-avoid rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0284C7] text-white">
+                <KeyRound className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Home Portal Tracking &amp; Student Code</h2>
+                <p className="text-xs text-slate-600">
+                  {student.name} enters this code on <span className="font-mono-tabular">majdict.vercel.app</span> to
+                  log home practice without signing in.
+                </p>
+              </div>
+            </div>
+
+            <div className="no-print flex flex-wrap items-center gap-2">
+              {editingCode && onAssignStudentCode ? (
+                <>
+                  <input
+                    type="text"
+                    value={codeDraft}
+                    onChange={(e) => setCodeDraft(normalizeStudentCode(e.target.value))}
+                    placeholder="e.g. K7M4P2"
+                    maxLength={16}
+                    className="min-h-[34px] w-32 rounded-lg border border-slate-300 bg-white px-2.5 font-mono-tabular text-xs font-bold uppercase text-slate-900 focus:border-[#1E3A6D] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingCode}
+                    onClick={async () => {
+                      setSavingCode(true);
+                      setCodeError('');
+                      try {
+                        await onAssignStudentCode(student.id, codeDraft);
+                        setEditingCode(false);
+                      } catch (err) {
+                        setCodeError(err instanceof Error ? err.message : 'Unable to save student code.');
+                      } finally {
+                        setSavingCode(false);
+                      }
+                    }}
+                    className="rounded-lg bg-[#1E3A6D] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#162C54] disabled:opacity-50"
+                  >
+                    {savingCode ? 'Saving...' : 'Save Code'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCode(false);
+                      setCodeError('');
+                    }}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 font-mono-tabular text-sm font-bold tracking-widest text-[#1E3A6D]">
+                    {student.studentCode ?? 'Not Assigned'}
+                  </div>
+                  {student.studentCode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(student.studentCode ?? '');
+                        setCopiedCode(true);
+                        window.setTimeout(() => setCopiedCode(false), 1800);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  )}
+                  {onAssignStudentCode && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCode(true);
+                          setCodeDraft(student.studentCode ?? '');
+                          setCodeError('');
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      >
+                        {student.studentCode ? 'Edit Code' : 'Assign Code'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingCode}
+                        onClick={async () => {
+                          setSavingCode(true);
+                          setCodeError('');
+                          try {
+                            await onAssignStudentCode(student.id);
+                          } catch (err) {
+                            setCodeError(err instanceof Error ? err.message : 'Unable to generate student code.');
+                          } finally {
+                            setSavingCode(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        <span>New Random</span>
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {codeError && (
+            <div className="no-print rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700">
+              {codeError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Portal Visits</div>
+              <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900">
+                {student.portalStats?.portalVisits ?? 0}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Games Done</div>
+              <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900">
+                {student.portalStats?.gamesCompleted ?? 0}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Flashcards</div>
+              <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900">
+                {student.portalStats?.flashcardsReviewed ?? 0}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Worksheets</div>
+              <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900">
+                {student.portalStats?.worksheetsCompleted ?? 0}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Notes Views</div>
+              <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900">
+                {student.portalStats?.notesViewed ?? 0}
+              </div>
+            </div>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-amber-800">Portal Stars</div>
+              <div className="mt-0.5 font-mono-tabular text-lg font-bold text-amber-900">
+                {student.portalStats?.starsEarned ?? 0}★
+              </div>
+            </div>
+          </div>
+
+          {activityLogs.length > 0 ? (
+            <div className="space-y-2 pt-1">
+              <div className="text-xs font-semibold text-slate-700">Recent Home Portal Activity</div>
+              <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                {activityLogs.slice(0, 6).map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="rounded bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 whitespace-nowrap shrink-0">
+                        {ACTIVITY_TYPE_LABELS[log.activityType]}
+                      </span>
+                      <span className="truncate text-slate-800">{log.summary}</span>
+                    </div>
+                    <div className="flex items-center gap-3 font-mono-tabular text-[11px] text-slate-500 shrink-0">
+                      {log.starsDelta > 0 && (
+                        <span className="font-semibold text-amber-700">+{log.starsDelta}★</span>
+                      )}
+                      <span>
+                        {log.createdAtIso
+                          ? new Date(log.createdAtIso).toLocaleString('en-GB', {
+                              day: 'numeric',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : 'Just now'}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500">
+              No home portal activity recorded yet for {student.name}.
+            </div>
+          )}
+        </div>
+      )}
+
       {!hasAnyAttempt ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
           <h2 className="text-lg font-semibold text-slate-900">
@@ -398,8 +631,8 @@ export function WeaknessAnalyticsView({
           {/* Summary Voice Bar for Student Report */}
           <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
             <div className="text-xs font-medium text-slate-600">
-              Listening summary available for <strong className="text-slate-900">{student.name}</strong>’s scores,
-              strands, and missed questions
+              Listening summary available for <strong className="text-slate-900">{student.name}</strong>’s scores and
+              strand performance
             </div>
             <SpeakButton
               speechId={`report-summary-${student.id}`}
@@ -571,236 +804,6 @@ export function WeaknessAnalyticsView({
                 </div>
               ))}
             </div>
-          </div>
-
-          {/* Toggle between Identified Weaknesses vs Full 18-Question Submitted Test Inspection */}
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold text-slate-900">
-                  {reviewMode === 'weaknesses'
-                    ? 'Identified Weaknesses & Missed Questions'
-                    : 'Submitted Test Answer Sheet'}
-                </h2>
-                <p className="text-xs text-slate-600">
-                  {reviewMode === 'weaknesses'
-                    ? weakStrands.length > 0
-                      ? `Ordered from lowest score to highest so ${student.name} focuses on the biggest gaps first.`
-                      : `${student.name} achieved 80% or higher in every curriculum strand.`
-                    : `Inspect every question and response recorded for ${student.name}.`}
-                </p>
-              </div>
-
-              <div className="no-print flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => setReviewMode('weaknesses')}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    reviewMode === 'weaknesses' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                  }`}
-                >
-                  Weaknesses Only
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReviewMode('full_test')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    reviewMode === 'full_test' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                  }`}
-                >
-                  <ListChecks className="h-3.5 w-3.5" />
-                  <span>Full Test Answers (18 Qs)</span>
-                </button>
-              </div>
-            </div>
-
-            {reviewMode === 'full_test' && activeAttempt ? (
-              <div className="rounded-xl border border-slate-200 bg-white p-6">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-                  <div className="text-sm font-semibold text-slate-900">
-                    {activeAttempt.phase === 'pre' ? 'Pre-Revision Test (Form A)' : 'Post-Revision Test (Form B)'}{' '}
-                    · <span className="font-mono-tabular">{activeAttempt.score}/{activeAttempt.totalQuestions}</span> (
-                    <span className="font-mono-tabular">{activeAttempt.percentage}%</span>)
-                  </div>
-
-                  {student.preAttempt && student.postAttempt && (
-                    <div className="no-print flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setInspectedPhase('pre')}
-                        className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
-                          activeAttempt.phase === 'pre'
-                            ? 'bg-[#1E3A6D] text-white'
-                            : 'border border-slate-200 text-slate-700'
-                        }`}
-                      >
-                        View Pre-Test
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setInspectedPhase('post')}
-                        className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
-                          activeAttempt.phase === 'post'
-                            ? 'bg-[#1E3A6D] text-white'
-                            : 'border border-slate-200 text-slate-700'
-                        }`}
-                      >
-                        View Post-Test
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="mt-4 divide-y divide-slate-200">
-                  {activePhaseQuestions.map((q, idx) => {
-                    const ans = activeAttempt.answers.find((a) => a.questionId === q.id);
-                    const isCorrect = ans?.isCorrect ?? false;
-                    const selectedIdx = ans?.selectedIndex ?? -1;
-
-                    return (
-                      <div key={q.id} className="py-4 first:pt-1 last:pb-0 space-y-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-slate-500">
-                            Q{idx + 1} · {q.unitLabel}
-                          </span>
-                          <div className="flex items-center gap-3">
-                            {isCorrect ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                <span>Correct</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
-                                <XCircle className="h-3.5 w-3.5" />
-                                <span>Incorrect</span>
-                              </span>
-                            )}
-                            <SpeakButton
-                              compact
-                              speechId={`full-ans-${student.id}-${q.id}`}
-                              label="Listen"
-                              className="no-print"
-                              text={`Question ${idx + 1}: ${q.prompt}. Student answered: ${selectedIdx >= 0 ? q.options[selectedIdx] : 'No answer selected'}. Correct answer: ${q.options[q.correctIndex]}.`}
-                            />
-                          </div>
-                        </div>
-                        <div className="text-sm font-semibold text-slate-900">{q.prompt}</div>
-                        <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                          <div
-                            className={`rounded-lg border px-3 py-2 ${
-                              isCorrect
-                                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                                : 'border-red-200 bg-red-50 text-red-900'
-                            }`}
-                          >
-                            <span className="font-semibold">Student answered: </span>
-                            {selectedIdx >= 0 ? q.options[selectedIdx] : 'No answer selected'}
-                          </div>
-                          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-800">
-                            <span className="font-semibold">Correct answer: </span>
-                            {q.options[q.correctIndex]}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : weakStrands.length === 0 ? (
-              <div className="print-break-inside-avoid rounded-xl border border-emerald-200 bg-emerald-50 p-6">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2 className="mt-0.5 h-5 w-5 text-emerald-700 shrink-0" />
-                  <div>
-                    <h3 className="text-base font-semibold text-emerald-950">Exam Readiness Confirmed</h3>
-                    <p className="mt-1 text-sm text-emerald-900">
-                      All {breakdowns.length} ICT &amp; STEM strands are at or above the 80% mastery threshold.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {weakStrands.map((weak) => (
-                  <div key={weak.strand.id} className="rounded-xl border border-slate-200 bg-white p-6">
-                    <div className="print-break-inside-avoid flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
-                      <div>
-                        <div className="flex items-center gap-3">
-                          <StatusIndicator status={weak.status} />
-                          <span className="text-xs text-slate-500">
-                            Units {weak.strand.units.join(', ')} · Latest score{' '}
-                            <strong className="font-mono-tabular text-slate-900">{weak.latestPercentage}%</strong>
-                          </span>
-                        </div>
-                        <h3 className="mt-1.5 text-base font-semibold text-slate-900">{weak.strand.title}</h3>
-                        <p className="mt-0.5 text-xs text-slate-600">{weak.strand.description}</p>
-                      </div>
-
-                      <div className="no-print flex flex-wrap items-center gap-2">
-                        <SpeakButton
-                          compact
-                          speechId={`weak-strand-${student.id}-${weak.strand.id}`}
-                          label="Listen"
-                          text={`${weak.strand.title}, Units ${weak.strand.units.join(', ')}. Latest score: ${weak.latestPercentage} percent. ${weak.strand.description}. ${weak.missedQuestions.length} missed ${weak.missedQuestions.length === 1 ? 'question' : 'questions'}.`}
-                        />
-                        {!isKioskMode && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenRevisionStrand(weak.strand.id)}
-                            className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A6D] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#162C54] whitespace-nowrap shrink-0"
-                          >
-                            <BookOpen className="h-3.5 w-3.5" />
-                            <span>Study Units {weak.strand.units.join(', ')}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {weak.missedQuestions.length > 0 ? (
-                      <div className="mt-4 divide-y divide-slate-200">
-                        {weak.missedQuestions.map(({ question, selectedIndex }) => (
-                          <div key={question.id} className="print-break-inside-avoid py-4 first:pt-1 last:pb-0">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="text-xs font-medium text-slate-500">
-                                {question.unitLabel} · Skill: {question.skillTested}
-                              </div>
-                              <SpeakButton
-                                compact
-                                speechId={`missed-q-${student.id}-${question.id}`}
-                                label="Listen"
-                                className="no-print"
-                                text={`${question.unitLabel}. ${question.prompt}. Student answered: ${selectedIndex >= 0 ? question.options[selectedIndex] : 'No answer selected'}. Correct answer: ${question.options[question.correctIndex]}. Summary Note Review: ${question.explanation}`}
-                              />
-                            </div>
-                            <div className="mt-1 text-sm font-semibold text-slate-900">{question.prompt}</div>
-
-                            <div className="mt-2.5 grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-900">
-                                <span className="font-semibold">Student answered: </span>
-                                {selectedIndex >= 0 ? question.options[selectedIndex] : 'No answer selected'}
-                              </div>
-                              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900">
-                                <span className="font-semibold">Correct answer: </span>
-                                {question.options[question.correctIndex]}
-                              </div>
-                            </div>
-
-                            <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                              <strong className="text-slate-800">Summary Note Review: </strong>
-                              {question.explanation}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="mt-3 text-xs text-slate-600">
-                        Review Units {weak.strand.units.join(', ')} in the Revision Guide before taking the
-                        Post-Revision assessment.
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
           {/* Printable Teacher Sign-Off Footer (Shown Only When Printing) */}

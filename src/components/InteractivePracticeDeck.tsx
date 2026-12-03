@@ -36,6 +36,7 @@ import {
   playHappyDing,
   saveBeatClockBest,
 } from '../utils/kidFeedback';
+import { recordStudentPortalActivity } from '../services/studentCodeService';
 import {
   WordScrambleItem,
   buildExpandedPracticePool,
@@ -215,6 +216,12 @@ export function InteractivePracticeDeck({
     if (nextQueue.length === 0) {
       addKidStars(3);
       playCelebrationFanfare();
+      void recordStudentPortalActivity({
+        activityType: 'flashcard',
+        summary: `Completed ${gradeLabel} Flashcards (${activeVocabulary.length} terms)`,
+        gradeLevel,
+        starsDelta: 3,
+      });
     } else {
       addKidStars(1);
       playHappyDing();
@@ -295,6 +302,12 @@ export function InteractivePracticeDeck({
       if (nextMatched.length === matchRoundTerms.length && matchRoundTerms.length > 0) {
         addKidStars(3);
         playCelebrationFanfare();
+        void recordStudentPortalActivity({
+          activityType: 'game',
+          summary: `Finished ${gradeLabel} Term Match (${matchRoundTerms.length} pairs)`,
+          gradeLevel,
+          starsDelta: Math.min(100, matchRoundTerms.length + 2),
+        });
       } else {
         addKidStars(1);
         playHappyDing();
@@ -368,6 +381,12 @@ export function InteractivePracticeDeck({
     if (nextPos >= sorterItems.length) {
       addKidStars(2);
       playCelebrationFanfare();
+      void recordStudentPortalActivity({
+        activityType: 'game',
+        summary: `Completed ${gradeLabel} Category Sorter (${sorterScore}/${sorterItems.length})`,
+        gradeLevel,
+        starsDelta: Math.min(100, sorterScore + 2),
+      });
     }
   };
 
@@ -425,6 +444,12 @@ export function InteractivePracticeDeck({
     if (nextPos >= challengeSet.length) {
       addKidStars(2);
       playCelebrationFanfare();
+      void recordStudentPortalActivity({
+        activityType: 'game',
+        summary: `Completed ${gradeLabel} Quiz Challenge (${challengeCorrectCount}/${challengeSet.length})`,
+        gradeLevel,
+        starsDelta: Math.min(100, challengeCorrectCount + 2),
+      });
     }
   };
 
@@ -498,11 +523,17 @@ export function InteractivePracticeDeck({
     } else {
       playGentleTryAgain();
     }
+    void recordStudentPortalActivity({
+      activityType: 'game',
+      summary: `Beat the Clock: ${clockScore} right in 60s (${gradeLabel})`,
+      gradeLevel,
+      starsDelta: Math.min(100, clockScore + bonus),
+    });
     setClockBestScore(nextBest);
     setClockIsNewBest(beatPrev);
     setClockBonusAwarded(bonus);
     setClockPhase('finished');
-  }, [clockPhase, clockSecondsLeft, clockScore, gradeLevel]);
+  }, [clockPhase, clockSecondsLeft, clockScore, gradeLevel, gradeLabel]);
 
   useEffect(() => {
     return () => {
@@ -678,6 +709,12 @@ export function InteractivePracticeDeck({
     if (nextPos >= scrambleRound.length) {
       addKidStars(2);
       playCelebrationFanfare();
+      void recordStudentPortalActivity({
+        activityType: 'game',
+        summary: `Solved ${scrambleCorrectCount}/${scrambleRound.length} Word Scrambles (${gradeLabel})`,
+        gradeLevel,
+        starsDelta: Math.min(100, scrambleCorrectCount + 2),
+      });
     } else {
       loadScrambleWord(scrambleRound[nextPos]);
     }
