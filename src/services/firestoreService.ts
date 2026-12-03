@@ -368,6 +368,35 @@ export async function updateChecklistInFirestore(studentId: string, checklistIds
   }
 }
 
+export async function deleteStudentFromFirestore(
+  uid: string,
+  isAdmin: boolean,
+  studentId: string,
+): Promise<void> {
+  if (!/^[a-zA-Z0-9_\-]+$/.test(studentId)) {
+    throw new Error('Invalid student identifier.');
+  }
+
+  const attemptsPath = `students/${studentId}/attempts`;
+  const attemptsQuery = isAdmin
+    ? collection(db, attemptsPath)
+    : query(collection(db, attemptsPath), where('ownerUid', '==', uid));
+
+  try {
+    const attemptsSnap = await getDocs(attemptsQuery);
+    await Promise.all(attemptsSnap.docs.map((attemptDoc) => deleteDoc(attemptDoc.ref)));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, attemptsPath);
+  }
+
+  const studentPath = `students/${studentId}`;
+  try {
+    await deleteDoc(doc(db, 'students', studentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, studentPath);
+  }
+}
+
 export async function seedSampleCohortToFirestore(uid: string, gradeLevel: GradeLevel): Promise<void> {
   const sampleStudents = GRADE_CONFIGS[gradeLevel].sampleStudents;
   for (const stu of sampleStudents) {

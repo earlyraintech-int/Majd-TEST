@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Download, Search } from 'lucide-react';
+import { ArrowUpRight, Download, Printer, Search, Trash2 } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
 import { GradeLevel, StudentRecord } from '../types/assessment';
 import { computeCohortSummary, computeStrandBreakdowns } from '../utils/analytics';
@@ -11,6 +11,8 @@ interface ClassOverviewViewProps {
   onChangeGradeLevel: (grade: GradeLevel) => void;
   students: StudentRecord[];
   onInspectStudent: (studentId: string) => void;
+  onPrintStudent?: (studentId: string) => void;
+  onDeleteStudent?: (studentId: string) => Promise<void>;
 }
 
 export function ClassOverviewView({
@@ -18,14 +20,21 @@ export function ClassOverviewView({
   onChangeGradeLevel,
   students,
   onInspectStudent,
+  onPrintStudent,
+  onDeleteStudent,
 }: ClassOverviewViewProps) {
   const [sectionFilter, setSectionFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState('');
 
   const gradeConfig = getGradeConfig(gradeLevel);
 
   useEffect(() => {
     setSectionFilter('all');
+    setConfirmDeleteId(null);
+    setDeleteError('');
   }, [gradeLevel]);
 
   const sections = useMemo(() => {
@@ -83,10 +92,67 @@ export function ClassOverviewView({
     URL.revokeObjectURL(url);
   };
 
+  const reportDateLabel = new Date().toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  const scopeLabel = sectionFilter === 'all' ? `All ${gradeConfig.label} Sections` : sectionFilter;
+
   return (
-    <section className="space-y-8">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6">
+    <section className="space-y-8 print:space-y-5">
+      {/* Formal Printable Class Report Header (Shown Only When Printing) */}
+      <header className="print-only border-b-2 border-[#1E3A6D] pb-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
+              alt="Majd International School"
+              className="h-11 w-auto object-contain"
+            />
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#1E3A6D]">
+                Majd International School
+              </div>
+              <h1 className="text-xl font-bold text-slate-900">
+                Class ICT &amp; STEM Assessment &amp; Readiness Report
+              </h1>
+            </div>
+          </div>
+          <div className="text-right text-xs text-slate-600">
+            <div>
+              Report Date: <strong className="text-slate-900">{reportDateLabel}</strong>
+            </div>
+            <div>
+              Subject: <strong className="text-slate-900">{gradeConfig.label} {gradeConfig.subject}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-4 gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
+          <div>
+            <span className="text-slate-500">Class Scope: </span>
+            <strong className="text-slate-900">{scopeLabel}</strong>
+          </div>
+          <div>
+            <span className="text-slate-500">Students in Cohort: </span>
+            <strong className="text-slate-900">{cohort.totalStudents}</strong>
+          </div>
+          <div>
+            <span className="text-slate-500">Post-Tested: </span>
+            <strong className="text-slate-900">{cohort.postCompletedCount}</strong>
+          </div>
+          <div>
+            <span className="text-slate-500">Priority Strand: </span>
+            <strong className="text-slate-900">
+              {cohort.weakestStrand ? `${cohort.weakestStrand.shortTitle} (${cohort.weakestStrand.avgLatest}%)` : 'No data'}
+            </strong>
+          </div>
+        </div>
+      </header>
+
+      {/* Screen Header */}
+      <div className="no-print flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6">
         <div className="space-y-1.5">
           <div className="text-xs font-medium text-slate-500">
             Majd International School · {gradeConfig.label} Cohort Analytics · {gradeConfig.subject}
@@ -152,11 +218,20 @@ export function ClassOverviewView({
             <Download className="h-3.5 w-3.5" />
             <span>Export CSV</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#162C54] whitespace-nowrap shrink-0"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>Print Class Report</span>
+          </button>
         </div>
       </div>
 
       {/* Cohort KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="print-break-inside-avoid grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 print:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-5">
           <div className="text-xs font-medium text-slate-500">Students in Cohort</div>
           <div className="mt-2 flex items-baseline gap-2">
@@ -205,7 +280,7 @@ export function ClassOverviewView({
       )}
 
       {/* Class Strand Weakness Matrix */}
-      <div className="rounded-xl border border-slate-200 bg-white p-6">
+      <div className="print-break-inside-avoid rounded-xl border border-slate-200 bg-white p-6">
         <div className="border-b border-slate-200 pb-4">
           <h2 className="text-lg font-semibold text-slate-900">Curriculum Strand Weakness Distribution</h2>
           <p className="mt-0.5 text-xs text-slate-600">
@@ -214,7 +289,7 @@ export function ClassOverviewView({
           </p>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
+        <div className="mt-4 overflow-x-auto print:overflow-visible">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
@@ -228,7 +303,7 @@ export function ClassOverviewView({
             </thead>
             <tbody className="divide-y divide-slate-200">
               {cohort.strandStats.map((stat) => (
-                <tr key={stat.strandId} className="hover:bg-slate-50/70">
+                <tr key={stat.strandId} className="print-break-inside-avoid hover:bg-slate-50/70">
                   <td className="py-3 pr-4 font-semibold text-slate-900">{stat.title}</td>
                   <td className="px-4 py-3 font-mono-tabular text-xs text-slate-500">
                     {stat.units.join(', ')}
@@ -277,7 +352,54 @@ export function ClassOverviewView({
           </p>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
+        {(() => {
+          const pendingDelete = confirmDeleteId ? students.find((s) => s.id === confirmDeleteId) : undefined;
+          if (!pendingDelete || !onDeleteStudent) return null;
+          const isRemoving = deletingId === pendingDelete.id;
+          return (
+            <div className="no-print mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-950">
+              <div>
+                Remove <strong className="font-semibold">{pendingDelete.name}</strong> ({pendingDelete.classSection})?
+                This permanently deletes their student profile and all saved pre/post test attempts.
+                {deleteError && <div className="mt-1 font-medium text-red-700">{deleteError}</div>}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isRemoving}
+                  onClick={() => {
+                    setConfirmDeleteId(null);
+                    setDeleteError('');
+                  }}
+                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isRemoving}
+                  onClick={async () => {
+                    setDeletingId(pendingDelete.id);
+                    setDeleteError('');
+                    try {
+                      await onDeleteStudent(pendingDelete.id);
+                      setConfirmDeleteId(null);
+                    } catch (err) {
+                      setDeleteError(err instanceof Error ? err.message : 'Unable to remove student.');
+                    } finally {
+                      setDeletingId(null);
+                    }
+                  }}
+                  className="rounded-md bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                >
+                  {isRemoving ? 'Removing...' : 'Confirm Remove'}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
+        <div className="mt-4 overflow-x-auto print:overflow-visible">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
@@ -287,7 +409,7 @@ export function ClassOverviewView({
                 <th className="px-4 py-2.5 text-right">Post-Revision</th>
                 <th className="px-4 py-2.5 text-right">Gain</th>
                 <th className="px-4 py-2.5">Weakest Area</th>
-                <th className="py-2.5 pl-4 text-right">Action</th>
+                <th className="no-print py-2.5 pl-4 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -304,9 +426,13 @@ export function ClassOverviewView({
                   const pre = student.preAttempt?.percentage ?? null;
                   const post = student.postAttempt?.percentage ?? null;
                   const gain = pre !== null && post !== null ? post - pre : null;
+                  const isTargetDelete = confirmDeleteId === student.id;
 
                   return (
-                    <tr key={student.id} className="hover:bg-slate-50/70">
+                    <tr
+                      key={student.id}
+                      className={`print-break-inside-avoid ${isTargetDelete ? 'bg-red-50/50' : 'hover:bg-slate-50/70'}`}
+                    >
                       <td className="py-3 pr-4 font-semibold text-slate-900">{student.name}</td>
                       <td className="px-4 py-3 text-xs text-slate-600">{student.classSection}</td>
                       <td className="px-4 py-3 text-right font-mono-tabular text-slate-700">
@@ -329,15 +455,42 @@ export function ClassOverviewView({
                             : 'All Strands Mastered'
                           : 'Not Tested'}
                       </td>
-                      <td className="py-3 pl-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onInspectStudent(student.id)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-[#1E3A6D] transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-                        >
-                          <span>View Report</span>
-                          <ArrowUpRight className="h-3.5 w-3.5" />
-                        </button>
+                      <td className="no-print py-3 pl-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onInspectStudent(student.id)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-[#1E3A6D] transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                          >
+                            <span>View Report</span>
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </button>
+                          {onPrintStudent && (
+                            <button
+                              type="button"
+                              onClick={() => onPrintStudent(student.id)}
+                              title={`Print individual report for ${student.name}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              <span>Print</span>
+                            </button>
+                          )}
+                          {onDeleteStudent && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteId(student.id);
+                                setDeleteError('');
+                              }}
+                              title={`Remove ${student.name}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-50 whitespace-nowrap shrink-0"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -347,6 +500,21 @@ export function ClassOverviewView({
           </table>
         </div>
       </div>
+
+      {/* Printable Teacher Sign-Off Footer (Shown Only When Printing) */}
+      <footer className="print-only print-break-inside-avoid rounded-xl border border-slate-300 p-5 space-y-6">
+        <div className="space-y-2">
+          <div className="text-xs font-bold uppercase tracking-wide text-slate-700">
+            Class Reteaching Priority &amp; Remarks
+          </div>
+          <div className="border-b border-slate-300 pt-5" />
+          <div className="border-b border-slate-300 pt-5" />
+        </div>
+        <div className="max-w-xs pt-4 text-xs text-slate-700">
+          <div className="border-b border-slate-400 pb-6" />
+          <div className="mt-1.5 font-semibold">Teacher Signature &amp; Date</div>
+        </div>
+      </footer>
     </section>
   );
 }

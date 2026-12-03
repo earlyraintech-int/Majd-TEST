@@ -39,6 +39,10 @@
   text-wrap: balance;
 }
 
+.print-only {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -48,13 +52,24 @@
 }
 
 @media print {
+  @page {
+    margin: 12mm;
+  }
+
   body {
     background-color: #ffffff !important;
+    background-image: none !important;
     color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
   .no-print {
     display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
   }
 
   .print-worksheet-sheet {
@@ -65,6 +80,7 @@
 
   .print-break-inside-avoid {
     break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
 

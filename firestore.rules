@@ -181,7 +181,9 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(studentId) && isAdmin();
+      allow delete: if isValidId(studentId)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
 
       match /attempts/{attemptId} {
         allow get: if isValidId(studentId)
@@ -230,7 +232,14 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isValidId(studentId) && isValidId(attemptId) && isAdmin();
+        allow delete: if isValidId(studentId)
+          && isValidId(attemptId)
+          && isVerifiedUser()
+          && (
+            isAdmin() ||
+            existing().ownerUid == request.auth.uid ||
+            get(/databases/$(database)/documents/students/$(studentId)).data.ownerUid == request.auth.uid
+          );
       }
     }
   }

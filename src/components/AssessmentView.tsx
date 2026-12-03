@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Eye, Lock, Play, Users, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Eye, Lock, Play, Trash2, Users, Volume2, VolumeX } from 'lucide-react';
 import { useSpeech } from '../context/SpeechContext';
 import { getGradeConfig, getQuestionsByGradeAndPhase } from '../data/grades';
 import { AssessmentAttempt, AssessmentPhase, GradeLevel, StudentRecord } from '../types/assessment';
@@ -14,6 +14,7 @@ interface AssessmentViewProps {
   activeStudentId: string;
   onSelectStudent: (studentId: string) => void;
   onCreateStudent: (name: string, gradeLevel: GradeLevel, classSection: string) => Promise<StudentRecord>;
+  onDeleteStudent?: (studentId: string) => Promise<void>;
   onCompleteAttempt: (attempt: AssessmentAttempt) => Promise<void> | void;
   initialPhase?: AssessmentPhase;
   isKioskMode?: boolean;
@@ -33,6 +34,7 @@ export function AssessmentView({
   activeStudentId,
   onSelectStudent,
   onCreateStudent,
+  onDeleteStudent,
   onCompleteAttempt,
   initialPhase = 'pre',
   isKioskMode = false,
@@ -47,6 +49,8 @@ export function AssessmentView({
   const [typedSection, setTypedSection] = useState(gradeConfig.sections[0]);
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [confirmingDeleteRoster, setConfirmingDeleteRoster] = useState(false);
+  const [isDeletingRoster, setIsDeletingRoster] = useState(false);
   const [showTeacherPreview, setShowTeacherPreview] = useState(false);
 
   const [isRunning, setIsRunning] = useState(false);
@@ -67,6 +71,7 @@ export function AssessmentView({
   useEffect(() => {
     setTypedSection(gradeConfig.sections[0]);
     setFormError('');
+    setConfirmingDeleteRoster(false);
   }, [gradeLevel, gradeConfig.sections]);
 
   useEffect(() => {
@@ -511,35 +516,94 @@ export function AssessmentView({
               </div>
 
               {entryMode === 'roster' && !isKioskMode && activeStudent ? (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <select
-                    id="student-select"
-                    value={activeStudent.id}
-                    onChange={(e) => onSelectStudent(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-[#1E3A6D] focus:outline-none"
-                  >
-                    {students.map((stu) => (
-                      <option key={stu.id} value={stu.id}>
-                        {stu.name} ({stu.classSection})
-                      </option>
-                    ))}
-                  </select>
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <select
+                      id="student-select"
+                      value={activeStudent.id}
+                      onChange={(e) => {
+                        onSelectStudent(e.target.value);
+                        setConfirmingDeleteRoster(false);
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-[#1E3A6D] focus:outline-none"
+                    >
+                      {students.map((stu) => (
+                        <option key={stu.id} value={stu.id}>
+                          {stu.name} ({stu.classSection})
+                        </option>
+                      ))}
+                    </select>
 
-                  <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-                    <span>
-                      Pre:{' '}
-                      <strong className="font-mono-tabular text-slate-900">
-                        {activeStudent.preAttempt ? `${activeStudent.preAttempt.percentage}%` : 'Pending'}
-                      </strong>
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      Post:{' '}
-                      <strong className="font-mono-tabular text-slate-900">
-                        {activeStudent.postAttempt ? `${activeStudent.postAttempt.percentage}%` : 'Pending'}
-                      </strong>
-                    </span>
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
+                      <div className="flex items-center gap-2">
+                        <span>
+                          Pre:{' '}
+                          <strong className="font-mono-tabular text-slate-900">
+                            {activeStudent.preAttempt ? `${activeStudent.preAttempt.percentage}%` : 'Pending'}
+                          </strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Post:{' '}
+                          <strong className="font-mono-tabular text-slate-900">
+                            {activeStudent.postAttempt ? `${activeStudent.postAttempt.percentage}%` : 'Pending'}
+                          </strong>
+                        </span>
+                      </div>
+                      {onDeleteStudent && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmingDeleteRoster(true);
+                            setFormError('');
+                          }}
+                          title={`Remove ${activeStudent.name}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {confirmingDeleteRoster && onDeleteStudent && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-950">
+                      <span>
+                        Remove <strong className="font-semibold">{activeStudent.name}</strong> ({activeStudent.classSection}
+                        ) and all saved test attempts?
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isDeletingRoster}
+                          onClick={() => setConfirmingDeleteRoster(false)}
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDeletingRoster}
+                          onClick={async () => {
+                            setIsDeletingRoster(true);
+                            setFormError('');
+                            try {
+                              await onDeleteStudent(activeStudent.id);
+                              setConfirmingDeleteRoster(false);
+                            } catch (err) {
+                              setFormError(err instanceof Error ? err.message : 'Unable to remove student.');
+                            } finally {
+                              setIsDeletingRoster(false);
+                            }
+                          }}
+                          className="rounded-md bg-red-600 px-2.5 py-1 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                        >
+                          {isDeletingRoster ? 'Removing...' : 'Confirm Remove'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2.5">

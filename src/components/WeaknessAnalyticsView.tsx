@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   ListChecks,
   Play,
+  Printer,
+  Trash2,
   UserPlus,
   XCircle,
 } from 'lucide-react';
@@ -26,6 +28,8 @@ interface WeaknessAnalyticsViewProps {
   onOpenRevisionStrand: (strandId: StrandId) => void;
   isKioskMode?: boolean;
   onNextStudent?: () => void;
+  autoPrintNonce?: number;
+  onDeleteStudent?: (studentId: string) => Promise<void>;
 }
 
 function StatusIndicator({ status }: { status: MasteryStatus }) {
@@ -63,9 +67,29 @@ export function WeaknessAnalyticsView({
   onOpenRevisionStrand,
   isKioskMode = false,
   onNextStudent,
+  autoPrintNonce = 0,
+  onDeleteStudent,
 }: WeaknessAnalyticsViewProps) {
   const [reviewMode, setReviewMode] = useState<'weaknesses' | 'full_test'>('weaknesses');
   const [inspectedPhase, setInspectedPhase] = useState<AssessmentPhase>('pre');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const lastAutoPrintNonceRef = useRef(0);
+
+  useEffect(() => {
+    setConfirmingDelete(false);
+    setDeleteError('');
+  }, [activeStudentId, gradeLevel]);
+
+  useEffect(() => {
+    if (autoPrintNonce <= 0 || autoPrintNonce === lastAutoPrintNonceRef.current) return;
+    lastAutoPrintNonceRef.current = autoPrintNonce;
+    const timer = window.setTimeout(() => {
+      window.print();
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [autoPrintNonce]);
 
   const gradeConfig = getGradeConfig(gradeLevel);
   const student = students.find((s) => s.id === activeStudentId) ?? students[0];
@@ -135,10 +159,72 @@ export function WeaknessAnalyticsView({
 
   const activePhaseQuestions = activeAttempt ? getQuestionsByGradeAndPhase(studentGrade, activeAttempt.phase) : [];
 
+  const reportDateLabel = new Date().toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  const formatAttemptDate = (iso?: string) => {
+    if (!iso) return 'Pending';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime())
+      ? 'Recorded'
+      : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  };
+
   return (
-    <section className="space-y-8">
-      {/* Header & Student Selector */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6">
+    <section className="space-y-8 print:space-y-5">
+      {/* Formal Printable School Report Header (Shown Only When Printing) */}
+      <header className="print-only border-b-2 border-[#1E3A6D] pb-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <img
+              src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
+              alt="Majd International School"
+              className="h-11 w-auto object-contain"
+            />
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#1E3A6D]">
+                Majd International School
+              </div>
+              <h1 className="text-xl font-bold text-slate-900">
+                Individual Student ICT &amp; STEM Diagnostic Report
+              </h1>
+            </div>
+          </div>
+          <div className="text-right text-xs text-slate-600">
+            <div>
+              Report Date: <strong className="text-slate-900">{reportDateLabel}</strong>
+            </div>
+            <div>
+              Subject: <strong className="text-slate-900">{studentGradeCfg.label} {studentGradeCfg.subject}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-4 gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
+          <div>
+            <span className="text-slate-500">Student: </span>
+            <strong className="text-slate-900">{student.name}</strong>
+          </div>
+          <div>
+            <span className="text-slate-500">Class: </span>
+            <strong className="text-slate-900">{student.classSection}</strong>
+          </div>
+          <div>
+            <span className="text-slate-500">Pre-Test Date: </span>
+            <strong className="text-slate-900">{formatAttemptDate(student.preAttempt?.completedAt)}</strong>
+          </div>
+          <div>
+            <span className="text-slate-500">Post-Test Date: </span>
+            <strong className="text-slate-900">{formatAttemptDate(student.postAttempt?.completedAt)}</strong>
+          </div>
+        </div>
+      </header>
+
+      {/* Screen Header & Student Selector */}
+      <div className="no-print flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6">
         <div className="space-y-1.5">
           <div className="text-xs font-medium text-slate-500">
             {student.name} · {student.classSection} · Majd International School · {studentGradeCfg.label}{' '}
@@ -182,6 +268,31 @@ export function WeaknessAnalyticsView({
             </select>
           )}
 
+          {!isKioskMode && hasAnyAttempt && (
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <Printer className="h-4 w-4 text-[#1E3A6D]" />
+              <span>Print Student Report</span>
+            </button>
+          )}
+
+          {!isKioskMode && onDeleteStudent && (
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmingDelete(true);
+                setDeleteError('');
+              }}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-red-200 bg-white px-3.5 py-2 text-sm font-semibold text-red-700 transition-colors hover:bg-red-50 whitespace-nowrap shrink-0"
+            >
+              <Trash2 className="h-4 w-4" />
+              <span>Remove Student</span>
+            </button>
+          )}
+
           {isKioskMode && onNextStudent ? (
             <button
               type="button"
@@ -222,6 +333,48 @@ export function WeaknessAnalyticsView({
         </div>
       </div>
 
+      {!isKioskMode && confirmingDelete && onDeleteStudent && (
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-5 py-3.5 text-xs text-red-950">
+          <div>
+            Remove <strong className="font-semibold">{student.name}</strong> ({student.classSection})? This permanently
+            deletes their student profile and all saved pre/post test results.
+            {deleteError && <div className="mt-1 font-medium text-red-700">{deleteError}</div>}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => {
+                setConfirmingDelete(false);
+                setDeleteError('');
+              }}
+              className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={async () => {
+                setIsDeleting(true);
+                setDeleteError('');
+                try {
+                  await onDeleteStudent(student.id);
+                  setConfirmingDelete(false);
+                } catch (err) {
+                  setDeleteError(err instanceof Error ? err.message : 'Unable to remove student.');
+                } finally {
+                  setIsDeleting(false);
+                }
+              }}
+              className="rounded-lg bg-red-600 px-3.5 py-2 font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              {isDeleting ? 'Removing...' : 'Confirm Remove'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {!hasAnyAttempt ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
           <h2 className="text-lg font-semibold text-slate-900">
@@ -234,7 +387,7 @@ export function WeaknessAnalyticsView({
           <button
             type="button"
             onClick={() => onLaunchTest('pre')}
-            className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#162C54]"
+            className="no-print mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#162C54]"
           >
             <Play className="h-4 w-4" />
             <span>Begin Pre-Revision Test</span>
@@ -243,7 +396,7 @@ export function WeaknessAnalyticsView({
       ) : (
         <>
           {/* Summary Voice Bar for Student Report */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+          <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
             <div className="text-xs font-medium text-slate-600">
               Listening summary available for <strong className="text-slate-900">{student.name}</strong>’s scores,
               strands, and missed questions
@@ -257,7 +410,7 @@ export function WeaknessAnalyticsView({
           </div>
 
           {/* 4-Column KPI Strip */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="print-break-inside-avoid grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 print:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-5">
               <div className="text-xs font-medium text-slate-500">Pre-Revision Baseline</div>
               <div className="mt-2 flex items-baseline gap-2">
@@ -347,8 +500,11 @@ export function WeaknessAnalyticsView({
 
             <div className="mt-5 divide-y divide-slate-200">
               {breakdowns.map((item) => (
-                <div key={item.strand.id} className="grid grid-cols-1 items-center gap-4 py-4 md:grid-cols-12">
-                  <div className="md:col-span-4">
+                <div
+                  key={item.strand.id}
+                  className="print-break-inside-avoid grid grid-cols-1 items-center gap-4 py-4 md:grid-cols-12 print:grid-cols-12"
+                >
+                  <div className="md:col-span-4 print:col-span-4">
                     <div className="text-sm font-semibold text-slate-900">{item.strand.title}</div>
                     <div className="mt-0.5 text-xs text-slate-500">
                       Units {item.strand.units.join(', ')}
@@ -367,7 +523,7 @@ export function WeaknessAnalyticsView({
                     </div>
                   </div>
 
-                  <div className="space-y-2 md:col-span-5">
+                  <div className="space-y-2 md:col-span-5 print:col-span-5">
                     {item.prePercentage !== null && (
                       <div className="flex items-center gap-3">
                         <span className="w-9 text-[11px] font-medium text-slate-500">Pre</span>
@@ -399,13 +555,13 @@ export function WeaknessAnalyticsView({
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 md:col-span-3 md:justify-end">
+                  <div className="flex items-center justify-between gap-3 md:col-span-3 md:justify-end print:col-span-3 print:justify-end">
                     <StatusIndicator status={item.status} />
                     {!isKioskMode && item.latestPercentage < 80 && (
                       <button
                         type="button"
                         onClick={() => onOpenRevisionStrand(item.strand.id)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-[#1E3A6D] transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                        className="no-print inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-[#1E3A6D] transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
                       >
                         <span>Revise</span>
                         <ArrowUpRight className="h-3.5 w-3.5" />
@@ -435,7 +591,7 @@ export function WeaknessAnalyticsView({
                 </p>
               </div>
 
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+              <div className="no-print flex items-center gap-1 rounded-lg bg-slate-100 p-1">
                 <button
                   type="button"
                   onClick={() => setReviewMode('weaknesses')}
@@ -468,7 +624,7 @@ export function WeaknessAnalyticsView({
                   </div>
 
                   {student.preAttempt && student.postAttempt && (
-                    <div className="flex items-center gap-2">
+                    <div className="no-print flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => setInspectedPhase('pre')}
@@ -523,6 +679,7 @@ export function WeaknessAnalyticsView({
                               compact
                               speechId={`full-ans-${student.id}-${q.id}`}
                               label="Listen"
+                              className="no-print"
                               text={`Question ${idx + 1}: ${q.prompt}. Student answered: ${selectedIdx >= 0 ? q.options[selectedIdx] : 'No answer selected'}. Correct answer: ${q.options[q.correctIndex]}.`}
                             />
                           </div>
@@ -550,13 +707,13 @@ export function WeaknessAnalyticsView({
                 </div>
               </div>
             ) : weakStrands.length === 0 ? (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-6">
+              <div className="print-break-inside-avoid rounded-xl border border-emerald-200 bg-emerald-50 p-6">
                 <div className="flex items-start gap-3">
                   <CheckCircle2 className="mt-0.5 h-5 w-5 text-emerald-700 shrink-0" />
                   <div>
                     <h3 className="text-base font-semibold text-emerald-950">Exam Readiness Confirmed</h3>
                     <p className="mt-1 text-sm text-emerald-900">
-                      All 6 ICT & STEM strands are at or above the 80% mastery threshold.
+                      All {breakdowns.length} ICT &amp; STEM strands are at or above the 80% mastery threshold.
                     </p>
                   </div>
                 </div>
@@ -565,7 +722,7 @@ export function WeaknessAnalyticsView({
               <div className="space-y-4">
                 {weakStrands.map((weak) => (
                   <div key={weak.strand.id} className="rounded-xl border border-slate-200 bg-white p-6">
-                    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
+                    <div className="print-break-inside-avoid flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
                       <div>
                         <div className="flex items-center gap-3">
                           <StatusIndicator status={weak.status} />
@@ -578,7 +735,7 @@ export function WeaknessAnalyticsView({
                         <p className="mt-0.5 text-xs text-slate-600">{weak.strand.description}</p>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="no-print flex flex-wrap items-center gap-2">
                         <SpeakButton
                           compact
                           speechId={`weak-strand-${student.id}-${weak.strand.id}`}
@@ -601,7 +758,7 @@ export function WeaknessAnalyticsView({
                     {weak.missedQuestions.length > 0 ? (
                       <div className="mt-4 divide-y divide-slate-200">
                         {weak.missedQuestions.map(({ question, selectedIndex }) => (
-                          <div key={question.id} className="py-4 first:pt-1 last:pb-0">
+                          <div key={question.id} className="print-break-inside-avoid py-4 first:pt-1 last:pb-0">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="text-xs font-medium text-slate-500">
                                 {question.unitLabel} · Skill: {question.skillTested}
@@ -610,6 +767,7 @@ export function WeaknessAnalyticsView({
                                 compact
                                 speechId={`missed-q-${student.id}-${question.id}`}
                                 label="Listen"
+                                className="no-print"
                                 text={`${question.unitLabel}. ${question.prompt}. Student answered: ${selectedIndex >= 0 ? question.options[selectedIndex] : 'No answer selected'}. Correct answer: ${question.options[question.correctIndex]}. Summary Note Review: ${question.explanation}`}
                               />
                             </div>
@@ -644,6 +802,21 @@ export function WeaknessAnalyticsView({
               </div>
             )}
           </div>
+
+          {/* Printable Teacher Sign-Off Footer (Shown Only When Printing) */}
+          <footer className="print-only print-break-inside-avoid rounded-xl border border-slate-300 p-5 space-y-6">
+            <div className="space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                Teacher Remarks &amp; Home Revision Guidance
+              </div>
+              <div className="border-b border-slate-300 pt-5" />
+              <div className="border-b border-slate-300 pt-5" />
+            </div>
+            <div className="max-w-xs pt-4 text-xs text-slate-700">
+              <div className="border-b border-slate-400 pb-6" />
+              <div className="mt-1.5 font-semibold">Teacher Signature &amp; Date</div>
+            </div>
+          </footer>
         </>
       )}
     </section>

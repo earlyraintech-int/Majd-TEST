@@ -42,7 +42,7 @@ function GroupedStrandBarChart({
   const activePoint = hoveredIdx !== null ? points[hoveredIdx] : null;
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-6 flex flex-col justify-between">
+    <div className="print-break-inside-avoid rounded-xl border border-slate-200 bg-white p-6 flex flex-col justify-between">
       <div>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -67,12 +67,12 @@ function GroupedStrandBarChart({
           </div>
         </div>
 
-        <div className="mt-4 w-full overflow-x-auto">
+        <div className="mt-4 w-full overflow-x-auto print:overflow-visible">
           <svg
             viewBox={`0 0 ${width} ${height}`}
             role="img"
             aria-label={title}
-            className="w-full min-w-[460px] h-auto select-none"
+            className="w-full min-w-[460px] print:min-w-0 h-auto select-none"
           >
             {/* Horizontal grid lines & Y axis */}
             {yTicks.map((tick) => {
@@ -298,7 +298,7 @@ function StrandRadarChart({ breakdowns }: { breakdowns: StrandBreakdown[] }) {
   const needsRevCount = breakdowns.filter((b) => b.status === 'needs_revision').length;
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-6 flex flex-col justify-between">
+    <div className="print-break-inside-avoid rounded-xl border border-slate-200 bg-white p-6 flex flex-col justify-between">
       <div>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -487,7 +487,7 @@ function ReadinessDonutChart({ students }: { students: StudentRecord[] }) {
   let offset = 0;
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-6 flex flex-col justify-between">
+    <div className="print-break-inside-avoid rounded-xl border border-slate-200 bg-white p-6 flex flex-col justify-between">
       <div>
         <h2 className="text-base font-semibold text-slate-900">Class Readiness Distribution</h2>
         <p className="mt-0.5 text-xs text-slate-600">

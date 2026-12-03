@@ -12,6 +12,7 @@ import { getGradeConfig } from './data/grades';
 import { auth, googleProvider } from './firebase';
 import {
   createStudentInFirestore,
+  deleteStudentFromFirestore,
   isUserAdmin,
   saveAttemptToFirestore,
   seedSampleCohortToFirestore,
@@ -50,6 +51,7 @@ function AppShell() {
   const [parentPage, setParentPage] = useState<ParentPage>('practice');
   const [assessmentPhase, setAssessmentPhase] = useState<AssessmentPhase>('pre');
   const [revisionFilter, setRevisionFilter] = useState<StrandId | 'all' | 'weak_only'>('all');
+  const [analyticsPrintNonce, setAnalyticsPrintNonce] = useState(0);
 
   // Student Test Station (Classroom Kiosk) State
   const [isKioskMode, setIsKioskMode] = useState(false);
@@ -120,6 +122,12 @@ function AppShell() {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [parentSelectedGrade, parentPage, activeRoute, isTeacherRoute]);
 
+  useEffect(() => {
+    if (activeRoute !== 'analytics') {
+      setAnalyticsPrintNonce(0);
+    }
+  }, [activeRoute]);
+
   if (firestoreError) {
     throw firestoreError;
   }
@@ -153,6 +161,7 @@ function AppShell() {
   const handleChangeGrade = (nextGrade: GradeLevel) => {
     setActiveGrade(nextGrade);
     setRevisionFilter('all');
+    setAnalyticsPrintNonce(0);
     const nextList = students.filter((s) => getStudentGradeLevel(s) === nextGrade);
     setActiveStudentId(nextList[0]?.id ?? '');
   };
@@ -202,6 +211,16 @@ function AppShell() {
     const current = checklistByStudent[activeStudent.id] ?? [];
     const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
     await updateChecklistInFirestore(activeStudent.id, next);
+  };
+
+  const handleDeleteStudent = async (studentId: string) => {
+    if (!user || isKioskMode) return;
+    await deleteStudentFromFirestore(user.uid, adminMode, studentId);
+    setAnalyticsPrintNonce(0);
+    if (activeStudentId === studentId) {
+      const remaining = gradeStudents.filter((s) => s.id !== studentId);
+      setActiveStudentId(remaining[0]?.id ?? '');
+    }
   };
 
   const handleSeedSampleCohort = async () => {
@@ -559,7 +578,7 @@ function AppShell() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 print:max-w-none print:p-0">
         <BrowserVoiceBar />
 
         {/* Optional Student Test Station Setup Prompt */}
@@ -671,6 +690,7 @@ function AppShell() {
                 activeStudentId={activeStudent?.id ?? ''}
                 onSelectStudent={setActiveStudentId}
                 onCreateStudent={handleCreateStudent}
+                onDeleteStudent={!isKioskMode ? handleDeleteStudent : undefined}
                 onCompleteAttempt={handleCompleteAttempt}
                 initialPhase={assessmentPhase}
                 isKioskMode={isKioskMode}
@@ -687,8 +707,10 @@ function AppShell() {
                 onSelectStudent={setActiveStudentId}
                 onLaunchTest={handleLaunchTest}
                 onOpenRevisionStrand={handleOpenRevisionStrand}
+                onDeleteStudent={!isKioskMode ? handleDeleteStudent : undefined}
                 isKioskMode={isKioskMode}
                 onNextStudent={() => setActiveRoute('assessment')}
+                autoPrintNonce={analyticsPrintNonce}
               />
             )}
 
@@ -714,6 +736,12 @@ function AppShell() {
                   setActiveStudentId(studentId);
                   setActiveRoute('analytics');
                 }}
+                onPrintStudent={(studentId) => {
+                  setActiveStudentId(studentId);
+                  setActiveRoute('analytics');
+                  setAnalyticsPrintNonce((n) => n + 1);
+                }}
+                onDeleteStudent={handleDeleteStudent}
               />
             )}
           </>
