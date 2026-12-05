@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Clock, Flame, Medal, Sparkles, Star, Trophy, X } from 'lucide-react';
+import { Clock, Medal, Star, Trophy, X } from 'lucide-react';
 import { PortalSpotlightData, PortalSpotlightEntry } from '../types/assessment';
 
 interface PortalSpotlightModalProps {
@@ -161,9 +161,8 @@ export function PortalSpotlightModal({
 
           <div className="flex items-start justify-between gap-4 px-5 py-4 sm:px-6">
             <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-200">
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                <span>Majd International School · All Classes (Grades 1–6)</span>
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-200">
+                Majd International School · All Classes (Grades 1–6)
               </div>
               <h2 id="portal-spotlight-title" className="text-lg font-bold tracking-tight text-white sm:text-xl">
                 Top 3 Overall Students
@@ -201,9 +200,8 @@ export function PortalSpotlightModal({
           ) : (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-[#1E3A6D]">
-                  <Flame className="h-4 w-4 text-amber-500" />
-                  <span>Top 3 Overall</span>
+                <div className="text-xs font-bold uppercase tracking-wide text-[#1E3A6D]">
+                  Top 3 Overall
                 </div>
                 <span className="text-[11px] font-medium text-slate-500">Across all grades &amp; classes</span>
               </div>
