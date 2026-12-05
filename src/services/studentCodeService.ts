@@ -1,6 +1,13 @@
 import { doc, getDoc, increment, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { GradeLevel, PortalActivityType } from '../types/assessment';
+import {
+  GradeLevel,
+  PortalActivityType,
+  PortalSpotlightData,
+  PortalSpotlightEntry,
+  StrandId,
+} from '../types/assessment';
+import { haveSameStrandIds } from '../utils/analytics';
 
 const LINKED_STUDENT_STORAGE_KEY = 'majd_active_student_code_v1';
 const SESSION_VISIT_KEY = 'majd_session_visit_code_v1';
@@ -16,6 +23,8 @@ export interface LinkedStudentSession {
   studentFirstName: string;
   gradeLevel: GradeLevel;
   classSection: string;
+  isTeacherPreview?: boolean;
+  weakStrandIds?: StrandId[];
 }
 
 type StudentCodeListener = () => void;
@@ -58,6 +67,21 @@ export function generateSimpleStudentCode(existingCodes?: Set<string>): string {
   return `M${Date.now().toString(36).toUpperCase().slice(-5)}`;
 }
 
+export function generateTeacherCheckCode(existingCodes?: Set<string>): string {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    let suffix = '';
+    for (let i = 0; i < 4; i += 1) {
+      const idx = Math.floor(Math.random() * CODE_ALPHABET.length);
+      suffix += CODE_ALPHABET[idx];
+    }
+    const candidate = `TCH${suffix}`;
+    if (!existingCodes || !existingCodes.has(candidate)) {
+      return candidate;
+    }
+  }
+  return `TCH${Date.now().toString(36).toUpperCase().slice(-4)}`;
+}
+
 export function extractStudentFirstName(fullName: string): string {
   const trimmed = fullName.trim();
   const firstWord = trimmed.split(/\s+/)[0] ?? '';
@@ -77,6 +101,20 @@ function sanitizeGrade(raw: unknown): GradeLevel {
     return raw;
   }
   return 'grade1';
+}
+
+export function sanitizeWeakStrandIds(raw: unknown): StrandId[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: StrandId[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && item.length >= 3 && item.length <= 40 && !seen.has(item)) {
+      seen.add(item);
+      result.push(item as StrandId);
+      if (result.length >= 6) break;
+    }
+  }
+  return result;
 }
 
 export function getLinkedStudentCode(): LinkedStudentSession | null {
@@ -104,6 +142,8 @@ export function getLinkedStudentCode(): LinkedStudentSession | null {
           : 'Student',
       gradeLevel: sanitizeGrade(parsed.gradeLevel),
       classSection: typeof parsed.classSection === 'string' ? parsed.classSection : 'Grade 1A',
+      isTeacherPreview: parsed.isTeacherPreview === true,
+      weakStrandIds: sanitizeWeakStrandIds(parsed.weakStrandIds),
     };
   } catch {
     return null;
@@ -139,7 +179,7 @@ export async function recordStudentPortalActivity(params: {
   starsDelta?: number;
 }): Promise<void> {
   const session = getLinkedStudentCode();
-  if (!session) return;
+  if (!session || session.isTeacherPreview) return;
 
   const safeStars = Math.max(0, Math.min(100, Math.round(params.starsDelta ?? 0)));
   const trimmedSummary = params.summary.trim().slice(0, 120);
@@ -198,60 +238,93 @@ export async function verifyAndLinkStudentCode(rawCode: string): Promise<LinkedS
     throw new Error('Please enter a valid 3 to 16 character student code (letters and numbers).');
   }
 
-  let snap;
+  let studentSnap = null;
   try {
-    snap = await getDoc(doc(db, 'studentCodes', normalized));
+    studentSnap = await getDoc(doc(db, 'studentCodes', normalized));
   } catch {
-    throw new Error('Code not found or inactive. Please check your slip or ask your teacher.');
+    studentSnap = null;
   }
 
-  if (!snap.exists()) {
-    throw new Error('Code not found or inactive. Please check your slip or ask your teacher.');
+  if (studentSnap && studentSnap.exists()) {
+    const data = studentSnap.data();
+    if (data.active !== true || typeof data.ownerUid !== 'string' || typeof data.studentId !== 'string') {
+      throw new Error('Code not found or inactive. Please check your slip or ask your teacher.');
+    }
+
+    const session: LinkedStudentSession = {
+      code: normalized,
+      ownerUid: data.ownerUid,
+      studentId: data.studentId,
+      studentFirstName:
+        typeof data.studentFirstName === 'string' && data.studentFirstName.trim().length >= 2
+          ? data.studentFirstName
+          : 'Student',
+      gradeLevel: sanitizeGrade(data.gradeLevel),
+      classSection: typeof data.classSection === 'string' ? data.classSection : 'Grade 1A',
+      isTeacherPreview: false,
+      weakStrandIds: sanitizeWeakStrandIds(data.weakStrandIds),
+    };
+
+    saveLinkedStudentSession(session);
+
+    if (typeof window !== 'undefined') {
+      const alreadyLoggedVisit = window.sessionStorage.getItem(SESSION_VISIT_KEY) === normalized;
+      if (!alreadyLoggedVisit) {
+        window.sessionStorage.setItem(SESSION_VISIT_KEY, normalized);
+        await recordStudentPortalActivity({
+          activityType: 'visit',
+          summary: 'Entered entry code on Home Portal',
+          gradeLevel: session.gradeLevel,
+          starsDelta: 0,
+        });
+      }
+    }
+
+    return session;
   }
 
-  const data = snap.data();
-  if (data.active !== true || typeof data.ownerUid !== 'string' || typeof data.studentId !== 'string') {
-    throw new Error('Code not found or inactive. Please check your slip or ask your teacher.');
+  let teacherSnap = null;
+  try {
+    teacherSnap = await getDoc(doc(db, 'teacherPortalCodes', normalized));
+  } catch {
+    teacherSnap = null;
   }
 
-  const session: LinkedStudentSession = {
-    code: normalized,
-    ownerUid: data.ownerUid,
-    studentId: data.studentId,
-    studentFirstName:
-      typeof data.studentFirstName === 'string' && data.studentFirstName.trim().length >= 2
-        ? data.studentFirstName
-        : 'Student',
-    gradeLevel: sanitizeGrade(data.gradeLevel),
-    classSection: typeof data.classSection === 'string' ? data.classSection : 'Grade 1A',
-  };
-
-  saveLinkedStudentSession(session);
-
-  if (typeof window !== 'undefined') {
-    const alreadyLoggedVisit = window.sessionStorage.getItem(SESSION_VISIT_KEY) === normalized;
-    if (!alreadyLoggedVisit) {
-      window.sessionStorage.setItem(SESSION_VISIT_KEY, normalized);
-      void recordStudentPortalActivity({
-        activityType: 'visit',
-        summary: 'Entered entry code on Home Portal',
-        gradeLevel: session.gradeLevel,
-        starsDelta: 0,
-      });
+  if (teacherSnap && teacherSnap.exists()) {
+    const tData = teacherSnap.data();
+    if (
+      tData.active === true &&
+      tData.excludeFromLeaderboard === true &&
+      typeof tData.ownerUid === 'string'
+    ) {
+      const teacherSession: LinkedStudentSession = {
+        code: normalized,
+        ownerUid: tData.ownerUid,
+        studentId: `teacher-${tData.ownerUid}`,
+        studentFirstName:
+          typeof tData.teacherName === 'string' && tData.teacherName.trim().length >= 2
+            ? tData.teacherName.trim().slice(0, 80)
+            : 'Teacher',
+        gradeLevel: 'grade1',
+        classSection: 'Teacher Preview',
+        isTeacherPreview: true,
+      };
+      saveLinkedStudentSession(teacherSession);
+      return teacherSession;
     }
   }
 
-  return session;
+  throw new Error('Code not found or inactive. Please check your slip or ask your teacher.');
 }
 
-export function trackSessionPortalVisitIfLinked(): void {
+export async function trackSessionPortalVisitIfLinked(): Promise<void> {
   if (typeof window === 'undefined') return;
   const session = getLinkedStudentCode();
-  if (!session) return;
+  if (!session || session.isTeacherPreview) return;
   const alreadyLogged = window.sessionStorage.getItem(SESSION_VISIT_KEY) === session.code;
   if (alreadyLogged) return;
   window.sessionStorage.setItem(SESSION_VISIT_KEY, session.code);
-  void recordStudentPortalActivity({
+  await recordStudentPortalActivity({
     activityType: 'visit',
     summary: 'Visited Home Portal',
     gradeLevel: session.gradeLevel,
@@ -262,7 +335,7 @@ export function trackSessionPortalVisitIfLinked(): void {
 export function trackNotesViewOncePerGrade(gradeLevel: GradeLevel, gradeLabel: string): void {
   if (typeof window === 'undefined') return;
   const session = getLinkedStudentCode();
-  if (!session) return;
+  if (!session || session.isTeacherPreview) return;
   const token = `${session.code}:${gradeLevel}`;
   if (window.sessionStorage.getItem(SESSION_NOTES_GRADE_KEY) === token) return;
   window.sessionStorage.setItem(SESSION_NOTES_GRADE_KEY, token);
@@ -272,4 +345,149 @@ export function trackNotesViewOncePerGrade(gradeLevel: GradeLevel, gradeLabel: s
     gradeLevel,
     starsDelta: 0,
   });
+}
+
+function parseSpotlightEntry(raw: unknown): PortalSpotlightEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const readNum = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0);
+  const studentId = typeof r.studentId === 'string' ? r.studentId : '';
+  const firstName = typeof r.firstName === 'string' && r.firstName.trim() ? r.firstName.trim() : '';
+  if (!studentId || !firstName) return null;
+
+  return {
+    studentId,
+    firstName,
+    gradeLevel: sanitizeGrade(r.gradeLevel),
+    classSection: typeof r.classSection === 'string' ? r.classSection : 'Grade 1A',
+    starsEarned: readNum(r.starsEarned),
+    portalVisits: readNum(r.portalVisits),
+    totalActivities: readNum(r.totalActivities),
+    usageScore: readNum(r.usageScore),
+    lastActivityLabel: typeof r.lastActivityLabel === 'string' ? r.lastActivityLabel : '',
+    lastActivityAt: typeof r.lastActivityAt === 'string' ? r.lastActivityAt : '',
+  };
+}
+
+export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
+  const leadersByStudent = new Map<string, PortalSpotlightEntry>();
+  const visitorsByStudent = new Map<string, PortalSpotlightEntry>();
+  let totalTrackedStudents = 0;
+  let active = true;
+
+  try {
+    const snap = await getDoc(doc(db, 'portalSpotlight', 'topLearners'));
+    if (snap.exists()) {
+      const data = snap.data();
+      active = data.active !== false;
+      if (typeof data.totalTrackedStudents === 'number' && Number.isFinite(data.totalTrackedStudents)) {
+        totalTrackedStudents = Math.max(0, Math.round(data.totalTrackedStudents));
+      }
+      if (Array.isArray(data.leaders)) {
+        for (const item of data.leaders) {
+          const parsed = parseSpotlightEntry(item);
+          if (parsed) leadersByStudent.set(parsed.studentId, parsed);
+        }
+      }
+      if (Array.isArray(data.recentVisitors)) {
+        for (const item of data.recentVisitors) {
+          const parsed = parseSpotlightEntry(item);
+          if (parsed) visitorsByStudent.set(parsed.studentId, parsed);
+        }
+      }
+    }
+  } catch {
+    // Graceful fallback if spotlight doc is unavailable
+  }
+
+  // Merge live stats for the currently linked student on this device (strictly skip teacher check codes)
+  const linked = getLinkedStudentCode();
+  if (linked && !linked.isTeacherPreview) {
+    try {
+      const codeSnap = await getDoc(doc(db, 'studentCodes', linked.code));
+      if (codeSnap.exists()) {
+        const d = codeSnap.data();
+        if (d.active === true) {
+          const readNum = (v: unknown) =>
+            typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0;
+          const starsEarned = readNum(d.starsEarned);
+          const portalVisits = readNum(d.portalVisits);
+          const totalActivities =
+            readNum(d.gamesCompleted) +
+            readNum(d.worksheetsCompleted) +
+            readNum(d.flashcardsReviewed) +
+            readNum(d.notesViewed);
+          const usageScore = totalActivities * 10 + portalVisits * 3 + starsEarned;
+          const freshWeakStrandIds = sanitizeWeakStrandIds(d.weakStrandIds);
+          const freshGrade = sanitizeGrade(d.gradeLevel);
+          const freshSection = typeof d.classSection === 'string' ? d.classSection : linked.classSection;
+          const freshFirstName =
+            typeof d.studentFirstName === 'string' && d.studentFirstName.trim()
+              ? d.studentFirstName.trim()
+              : linked.studentFirstName;
+
+          if (
+            !haveSameStrandIds(linked.weakStrandIds, freshWeakStrandIds) ||
+            linked.gradeLevel !== freshGrade ||
+            linked.classSection !== freshSection ||
+            linked.studentFirstName !== freshFirstName
+          ) {
+            saveLinkedStudentSession({
+              ...linked,
+              studentFirstName: freshFirstName,
+              gradeLevel: freshGrade,
+              classSection: freshSection,
+              weakStrandIds: freshWeakStrandIds,
+            });
+          }
+
+          const liveEntry: PortalSpotlightEntry = {
+            studentId: linked.studentId,
+            firstName: freshFirstName,
+            gradeLevel: freshGrade,
+            classSection: freshSection,
+            starsEarned,
+            portalVisits,
+            totalActivities,
+            usageScore,
+            lastActivityLabel: typeof d.lastActivityLabel === 'string' ? d.lastActivityLabel : '',
+            lastActivityAt: typeof d.lastActivityAt === 'string' ? d.lastActivityAt : '',
+          };
+          if (usageScore > 0 || portalVisits > 0 || totalActivities > 0 || starsEarned > 0) {
+            leadersByStudent.set(liveEntry.studentId, liveEntry);
+          }
+          if (portalVisits > 0) {
+            visitorsByStudent.set(liveEntry.studentId, liveEntry);
+          }
+          totalTrackedStudents = Math.max(totalTrackedStudents, leadersByStudent.size);
+        }
+      }
+    } catch {
+      // Ignore if linked code lookup fails
+    }
+  }
+
+  const leaders = Array.from(leadersByStudent.values())
+    .sort((a, b) => {
+      if (b.usageScore !== a.usageScore) return b.usageScore - a.usageScore;
+      if (b.totalActivities !== a.totalActivities) return b.totalActivities - a.totalActivities;
+      if (b.starsEarned !== a.starsEarned) return b.starsEarned - a.starsEarned;
+      return b.portalVisits - a.portalVisits;
+    })
+    .slice(0, 3);
+
+  const recentVisitors = Array.from(visitorsByStudent.values())
+    .sort((a, b) => {
+      const timeCmp = b.lastActivityAt.localeCompare(a.lastActivityAt);
+      if (timeCmp !== 0) return timeCmp;
+      return b.portalVisits - a.portalVisits;
+    })
+    .slice(0, 8);
+
+  return {
+    active,
+    totalTrackedStudents,
+    leaders,
+    recentVisitors,
+  };
 }

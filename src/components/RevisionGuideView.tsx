@@ -16,6 +16,7 @@ interface RevisionGuideViewProps {
   gradeLevel: GradeLevel;
   onChangeGradeLevel: (grade: GradeLevel) => void;
   activeStudent?: StudentRecord;
+  externalWeakStrandIds?: StrandId[];
   selectedStrandFilter: StrandId | 'all' | 'weak_only';
   onChangeStrandFilter: (filter: StrandId | 'all' | 'weak_only') => void;
   checkedChecklistIds: string[];
@@ -29,6 +30,7 @@ export function RevisionGuideView({
   gradeLevel,
   onChangeGradeLevel,
   activeStudent,
+  externalWeakStrandIds = [],
   selectedStrandFilter,
   onChangeStrandFilter,
   checkedChecklistIds,
@@ -60,25 +62,31 @@ export function RevisionGuideView({
     () => (activeStudent ? computeStrandBreakdowns(activeStudent) : []),
     [activeStudent],
   );
-  const weakStrandSet = useMemo(
-    () =>
-      new Set(
-        breakdowns
-          .filter(
-            (b) =>
-              activeStudent &&
-              (activeStudent.preAttempt || activeStudent.postAttempt) &&
-              b.latestPercentage < 80,
-          )
-          .map((b) => b.strand.id),
-      ),
-    [breakdowns, activeStudent],
-  );
+  const weakStrandSet = useMemo(() => {
+    const fromStudent = breakdowns
+      .filter(
+        (b) =>
+          activeStudent &&
+          (activeStudent.preAttempt || activeStudent.postAttempt) &&
+          b.latestPercentage < 80,
+      )
+      .map((b) => b.strand.id);
+    if (fromStudent.length > 0) {
+      return new Set<StrandId>(fromStudent);
+    }
+    return new Set<StrandId>(externalWeakStrandIds.filter((id) => strands.some((s) => s.id === id)));
+  }, [breakdowns, activeStudent, externalWeakStrandIds, strands]);
+
+  const externalWeakRank = useMemo(() => {
+    const map = new Map<StrandId, number>();
+    externalWeakStrandIds.forEach((id, idx) => map.set(id, idx));
+    return map;
+  }, [externalWeakStrandIds]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredUnits = useMemo(() => {
-    return units.filter((unit) => {
+    const filtered = units.filter((unit) => {
       if (effectiveStrandFilter === 'weak_only' && weakStrandSet.size > 0 && !weakStrandSet.has(unit.strandId)) {
         return false;
       }
@@ -94,7 +102,13 @@ export function RevisionGuideView({
       const haystack = `${unit.title} ${unit.summary} ${unit.keyPoints.join(' ')} ${unit.examTip} ${codeText}`.toLowerCase();
       return haystack.includes(normalizedQuery);
     });
-  }, [units, effectiveStrandFilter, weakStrandSet, normalizedQuery]);
+    if (weakStrandSet.size === 0) return filtered;
+    return [...filtered].sort((a, b) => {
+      const rankA = externalWeakRank.get(a.strandId) ?? (weakStrandSet.has(a.strandId) ? 99 : 999);
+      const rankB = externalWeakRank.get(b.strandId) ?? (weakStrandSet.has(b.strandId) ? 99 : 999);
+      return rankA - rankB;
+    });
+  }, [units, effectiveStrandFilter, weakStrandSet, externalWeakRank, normalizedQuery]);
 
   const filteredVocabulary = useMemo(() => {
     return vocabulary.filter((item) => {

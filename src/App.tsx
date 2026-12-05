@@ -14,15 +14,26 @@ import { auth, googleProvider } from './firebase';
 import {
   assignStudentCodeInFirestore,
   backfillMissingStudentCodesInFirestore,
+  createOrUpdateTeacherPortalCode,
   createStudentInFirestore,
   deleteStudentFromFirestore,
   isUserAdmin,
   saveAttemptToFirestore,
   seedSampleCohortToFirestore,
   subscribeStudentsFromFirestore,
+  subscribeTeacherPortalCode,
+  syncWeakStrandIdsToCodesInFirestore,
+  toggleTeacherPortalCodeActive,
   updateChecklistInFirestore,
 } from './services/firestoreService';
-import { AssessmentAttempt, AssessmentPhase, GradeLevel, StrandId, StudentRecord } from './types/assessment';
+import {
+  AssessmentAttempt,
+  AssessmentPhase,
+  GradeLevel,
+  StrandId,
+  StudentRecord,
+  TeacherPortalCodeRecord,
+} from './types/assessment';
 import { getStudentGradeLevel } from './utils/analytics';
 
 type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class' | 'invite_notes';
@@ -46,6 +57,7 @@ function AppShell() {
   const [loadingData, setLoadingData] = useState(false);
   const [firestoreError, setFirestoreError] = useState<Error | null>(null);
   const [seedingSample, setSeedingSample] = useState(false);
+  const [teacherPortalCode, setTeacherPortalCode] = useState<TeacherPortalCodeRecord | null>(null);
 
   const [activeGrade, setActiveGrade] = useState<GradeLevel>('grade1');
   const [activeStudentId, setActiveStudentId] = useState<string>('');
@@ -73,6 +85,7 @@ function AppShell() {
         setStudents([]);
         setChecklistByStudent({});
         setActiveStudentId('');
+        setTeacherPortalCode(null);
         setIsKioskMode(false);
         setTeacherPin('');
       }
@@ -106,6 +119,13 @@ function AppShell() {
 
     return unsubscribe;
   }, [authReady, user, adminMode]);
+
+  useEffect(() => {
+    if (!authReady || !user) return;
+    return subscribeTeacherPortalCode(user.uid, (record) => {
+      setTeacherPortalCode(record);
+    });
+  }, [authReady, user]);
 
   useEffect(() => {
     const syncRoute = () => setIsTeacherRoute(isTeacherRouteFromLocation());
@@ -251,6 +271,33 @@ function AppShell() {
     return backfillMissingStudentCodesInFirestore(user.uid, adminMode, gradeStudents);
   };
 
+  const handleSyncWeakTopics = async (): Promise<number> => {
+    if (!user) return 0;
+    return syncWeakStrandIdsToCodesInFirestore(gradeStudents);
+  };
+
+  const handleSaveTeacherPortalCode = async (requestedCode?: string): Promise<void> => {
+    if (!user) {
+      throw new Error('Please sign in first.');
+    }
+    const existingStudentCodes = new Set(
+      students.map((s) => s.studentCode).filter((c): c is string => Boolean(c)),
+    );
+    const saved = await createOrUpdateTeacherPortalCode({
+      uid: user.uid,
+      teacherName: user.displayName?.trim() || 'Majd Teacher',
+      requestedCode,
+      currentCode: teacherPortalCode?.code,
+      existingStudentCodes,
+    });
+    setTeacherPortalCode(saved);
+  };
+
+  const handleToggleTeacherPortalCodeActive = async (active: boolean): Promise<void> => {
+    if (!user || !teacherPortalCode) return;
+    await toggleTeacherPortalCodeActive(teacherPortalCode.code, active);
+  };
+
   const handleSeedSampleCohort = async () => {
     if (!user || !adminMode || seedingSample) return;
     setSeedingSample(true);
@@ -299,68 +346,7 @@ function AppShell() {
     );
   }
 
-  if (!user) {
-    if (isTeacherRoute) {
-      return (
-        <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
-          <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-            <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
-              <button
-                type="button"
-                onClick={navigateToParentHome}
-                className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
-              >
-                <img
-                  src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
-                  alt="Majd International School"
-                  referrerPolicy="no-referrer"
-                  className="h-8 w-auto object-contain"
-                />
-                <span className="font-display text-base font-bold tracking-tight text-[#1E3A6D]">
-                  Majd International School
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={navigateToParentHome}
-                className="text-xs font-semibold text-slate-600 hover:text-[#1E3A6D] whitespace-nowrap shrink-0"
-              >
-                Back to Parent &amp; Learner Portal
-              </button>
-            </div>
-          </header>
-
-          <main className="mx-auto flex w-full max-w-md flex-1 items-center justify-center px-4 py-12">
-            <div className="w-full rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-5">
-              <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-slate-500">Majd International School</div>
-                <h1 className="text-2xl font-bold tracking-tight text-slate-900">Teacher Portal Sign In</h1>
-                <p className="text-xs leading-relaxed text-slate-600">
-                  Sign in with your Google teacher account to manage class rosters, assessments, and progress analytics.
-                </p>
-              </div>
-
-              {authError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-left text-xs text-red-800">
-                  {authError}
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={handleSignIn}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#162C54]"
-              >
-                <LogIn className="h-4 w-4" />
-                <span>Sign In with Google</span>
-              </button>
-            </div>
-          </main>
-        </div>
-      );
-    }
-
+  if (!isTeacherRoute && !isKioskMode) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
         {/* Clean Top Bar for Parents & Home Learners */}
@@ -457,6 +443,67 @@ function AppShell() {
         <footer className="no-print border-t border-slate-200 bg-white px-4 py-4 text-center text-xs text-slate-500">
           Majd International School · ICT &amp; STEM Parent Revision Portal
         </footer>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
+        <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
+            <button
+              type="button"
+              onClick={navigateToParentHome}
+              className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
+            >
+              <img
+                src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
+                alt="Majd International School"
+                referrerPolicy="no-referrer"
+                className="h-8 w-auto object-contain"
+              />
+              <span className="font-display text-base font-bold tracking-tight text-[#1E3A6D]">
+                Majd International School
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={navigateToParentHome}
+              className="text-xs font-semibold text-slate-600 hover:text-[#1E3A6D] whitespace-nowrap shrink-0"
+            >
+              Back to Parent &amp; Learner Portal
+            </button>
+          </div>
+        </header>
+
+        <main className="mx-auto flex w-full max-w-md flex-1 items-center justify-center px-4 py-12">
+          <div className="w-full rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-5">
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-500">Majd International School</div>
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">Teacher Portal Sign In</h1>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Sign in with your Google teacher account to manage class rosters, assessments, and progress analytics.
+              </p>
+            </div>
+
+            {authError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-left text-xs text-red-800">
+                {authError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSignIn}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#162C54]"
+            >
+              <LogIn className="h-4 w-4" />
+              <span>Sign In with Google</span>
+            </button>
+          </div>
+        </main>
       </div>
     );
   }
@@ -747,6 +794,9 @@ function AppShell() {
                 initialPhase={assessmentPhase}
                 isKioskMode={isKioskMode}
                 onEnterKioskMode={() => setShowPinSetup(true)}
+                teacherCodeRecord={teacherPortalCode}
+                onSaveTeacherCode={handleSaveTeacherPortalCode}
+                onOpenLearnerPortal={navigateToParentHome}
               />
             )}
 
@@ -799,6 +849,11 @@ function AppShell() {
                 onDeleteStudent={handleDeleteStudent}
                 onAssignStudentCode={handleAssignStudentCode}
                 onGenerateMissingCodes={handleGenerateMissingCodes}
+                onSyncWeakTopics={handleSyncWeakTopics}
+                teacherCodeRecord={teacherPortalCode}
+                onSaveTeacherCode={handleSaveTeacherPortalCode}
+                onToggleTeacherCodeActive={handleToggleTeacherPortalCodeActive}
+                onOpenLearnerPortal={navigateToParentHome}
               />
             )}
 

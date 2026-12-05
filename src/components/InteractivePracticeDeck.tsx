@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Cpu,
   Delete,
   Eye,
   EyeOff,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useSpeech } from '../context/SpeechContext';
 import { GRADE_SORTER_CHALLENGES, SorterChallenge } from '../data/practiceChallenges';
+import { isStemLabSupportedGrade } from '../data/stemLabTasks';
 import { GradeLevel, Question, StrandId, StrandInfo, VocabularyTerm } from '../types/assessment';
 import {
   addKidStars,
@@ -46,10 +48,12 @@ import {
   shuffleList,
 } from '../utils/practiceQuestionGenerator';
 import { FlashcardIllustration } from './FlashcardIllustration';
+import { QuestionPromptCard } from './PromptWithKeywordEmphasis';
 import { QuestionVisualCard } from './QuestionVisualCard';
 import { SpeakButton } from './SpeakButton';
+import { StemLabView } from './StemLabView';
 
-type PracticeMode = 'flashcards' | 'match' | 'sorter' | 'challenge' | 'beatclock' | 'scramble';
+type PracticeMode = 'flashcards' | 'match' | 'sorter' | 'challenge' | 'beatclock' | 'scramble' | 'stemlab';
 
 interface InteractivePracticeDeckProps {
   gradeLevel: GradeLevel;
@@ -59,6 +63,7 @@ interface InteractivePracticeDeckProps {
   strands: StrandInfo[];
   effectiveStrandFilter: StrandId | 'all' | 'weak_only';
   weakStrandSet: Set<StrandId>;
+  weakStrandIds?: StrandId[];
   hideHeader?: boolean;
 }
 
@@ -79,9 +84,33 @@ export function InteractivePracticeDeck({
   strands,
   effectiveStrandFilter,
   weakStrandSet,
+  weakStrandIds = [],
   hideHeader = false,
 }: InteractivePracticeDeckProps) {
   const [mode, setMode] = useState<PracticeMode>('flashcards');
+  const supportsStemLab = isStemLabSupportedGrade(gradeLevel);
+
+  const weakPriorityRank = useMemo(() => {
+    const rankMap = new Map<StrandId, number>();
+    weakStrandIds.forEach((id, idx) => rankMap.set(id, idx));
+    return rankMap;
+  }, [weakStrandIds]);
+
+  const orderedWeakStrands = useMemo(() => {
+    const byId = new Map(strands.map((s) => [s.id, s]));
+    if (weakStrandIds.length > 0) {
+      return weakStrandIds
+        .map((id) => byId.get(id))
+        .filter((s): s is StrandInfo => Boolean(s));
+    }
+    return strands.filter((s) => weakStrandSet.has(s.id));
+  }, [strands, weakStrandIds, weakStrandSet]);
+
+  useEffect(() => {
+    if (!supportsStemLab && mode === 'stemlab') {
+      setMode('flashcards');
+    }
+  }, [supportsStemLab, mode]);
 
   // -------------------------------------------------------------------------
   // Filtered Vocabulary & Questions matching the active Strand/Weakness Filter
@@ -96,8 +125,14 @@ export function InteractivePracticeDeck({
       }
       return true;
     });
-    return filtered.length > 0 ? filtered : vocabulary;
-  }, [vocabulary, effectiveStrandFilter, weakStrandSet]);
+    const base = filtered.length > 0 ? filtered : vocabulary;
+    if (weakStrandSet.size === 0 && weakPriorityRank.size === 0) return base;
+    return [...base].sort((a, b) => {
+      const rankA = weakPriorityRank.get(a.strandId) ?? (weakStrandSet.has(a.strandId) ? 99 : 999);
+      const rankB = weakPriorityRank.get(b.strandId) ?? (weakStrandSet.has(b.strandId) ? 99 : 999);
+      return rankA - rankB;
+    });
+  }, [vocabulary, effectiveStrandFilter, weakStrandSet, weakPriorityRank]);
 
   const activeQuestions = useMemo(() => {
     const filtered = questions.filter((q) => {
@@ -109,8 +144,14 @@ export function InteractivePracticeDeck({
       }
       return true;
     });
-    return filtered.length > 0 ? filtered : questions;
-  }, [questions, effectiveStrandFilter, weakStrandSet]);
+    const base = filtered.length > 0 ? filtered : questions;
+    if (weakStrandSet.size === 0 && weakPriorityRank.size === 0) return base;
+    return [...base].sort((a, b) => {
+      const rankA = weakPriorityRank.get(a.strandId) ?? (weakStrandSet.has(a.strandId) ? 99 : 999);
+      const rankB = weakPriorityRank.get(b.strandId) ?? (weakStrandSet.has(b.strandId) ? 99 : 999);
+      return rankA - rankB;
+    });
+  }, [questions, effectiveStrandFilter, weakStrandSet, weakPriorityRank]);
 
   const expandedPracticeQuestions = useMemo(
     () =>
@@ -760,7 +801,7 @@ export function InteractivePracticeDeck({
       <div
         className={
           hideHeader
-            ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6'
+            ? `grid grid-cols-2 gap-3 sm:grid-cols-3 ${supportsStemLab ? 'lg:grid-cols-7' : 'lg:grid-cols-6'}`
             : 'flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5'
         }
       >
@@ -849,8 +890,37 @@ export function InteractivePracticeDeck({
             <Wand2 className="h-4 w-4 shrink-0" />
             <span>Word Scramble</span>
           </button>
+          {supportsStemLab && (
+            <button
+              type="button"
+              onClick={() => setMode('stemlab')}
+              className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                mode === 'stemlab'
+                  ? 'border-[#0E7490] bg-[#0E7490] text-white'
+                  : 'border-cyan-200 bg-cyan-50 text-cyan-900 hover:border-cyan-400 hover:bg-cyan-100'
+              }`}
+            >
+              <Cpu className="h-4 w-4 shrink-0" />
+              <span>STEM Lab</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {orderedWeakStrands.length > 0 && effectiveStrandFilter === 'weak_only' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-[#D97706] shrink-0" />
+            <span>
+              <strong>Weak-Topic Focus Active:</strong> Practicing{' '}
+              {orderedWeakStrands.map((s, idx) => `${idx + 1}. ${s.shortTitle}`).join(' · ')} first from your Pre-Test.
+            </span>
+          </div>
+          <span className="font-mono-tabular font-semibold text-amber-800">
+            {activeVocabulary.length} terms · {activeQuestions.length} core questions
+          </span>
+        </div>
+      )}
 
       {/* ================================================================= */}
       {/* MODE 1: PICTORIAL FLIP-CARD VOCABULARY STUDIO                     */}
@@ -1046,6 +1116,9 @@ export function InteractivePracticeDeck({
                           ? 'Picture Clue · Guess the Term'
                           : 'Pictorial Key Term'}{' '}
                       · {currentCardStrand?.shortTitle ?? gradeLabel}
+                      {currentCard && weakStrandSet.has(currentCard.strandId) && (
+                        <span className="ml-2 text-[#B45309]">· Priority Topic</span>
+                      )}
                     </div>
                     <SpeakButton
                       compact
@@ -1597,7 +1670,12 @@ export function InteractivePracticeDeck({
                   <strong className="font-mono-tabular text-slate-900">{challengeSet.length}</strong>
                 </span>
                 <div className="flex items-center gap-3">
-                  <span className="font-medium text-rose-800">{activeChallengeQ.unitLabel}</span>
+                  <span className="font-medium text-rose-800">
+                    {weakStrandSet.has(activeChallengeQ.strandId) && (
+                      <strong className="mr-1.5 text-[#B45309]">Priority Focus ·</strong>
+                    )}
+                    {activeChallengeQ.unitLabel}
+                  </span>
                   <SpeakButton
                     compact
                     speechId={`challenge-q-${activeChallengeQ.id}`}
@@ -1609,9 +1687,7 @@ export function InteractivePracticeDeck({
                 </div>
               </div>
 
-              <div className="text-lg font-semibold leading-snug text-slate-900 text-balance">
-                {activeChallengeQ.prompt}
-              </div>
+              <QuestionPromptCard prompt={activeChallengeQ.prompt} tone="rose" />
 
               {activeChallengeQ.visual && <QuestionVisualCard visual={activeChallengeQ.visual} />}
 
@@ -1657,9 +1733,11 @@ export function InteractivePracticeDeck({
                         {answered && isPicked && !isCorrect && <XCircle className="h-4 w-4 text-red-700 shrink-0" />}
                       </button>
                       <SpeakButton
+                        iconOnly
                         compact
                         speechId={`challenge-opt-${activeChallengeQ.id}-${idx}`}
-                        label="Listen"
+                        label={`Listen to option ${letter}`}
+                        stopLabel={`Stop reading option ${letter}`}
                         text={`${letter}. ${opt}`}
                         className="self-center"
                       />
@@ -1837,15 +1915,18 @@ export function InteractivePracticeDeck({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                <span className="font-medium text-indigo-900">{activeClockQ.unitLabel}</span>
+                <span className="font-medium text-indigo-900">
+                  {weakStrandSet.has(activeClockQ.strandId) && (
+                    <strong className="mr-1.5 text-[#B45309]">Priority Focus ·</strong>
+                  )}
+                  {activeClockQ.unitLabel}
+                </span>
                 <span className="font-mono-tabular font-semibold text-amber-700">
                   Speed Streak: {clockStreak}
                 </span>
               </div>
 
-              <div className="text-lg font-semibold leading-snug text-slate-900 text-balance">
-                {activeClockQ.prompt}
-              </div>
+              <QuestionPromptCard prompt={activeClockQ.prompt} tone="indigo" />
 
               {activeClockQ.visual && <QuestionVisualCard visual={activeClockQ.visual} />}
 
@@ -2101,6 +2182,13 @@ export function InteractivePracticeDeck({
             </div>
           )}
         </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODE 7: HANDS-ON STEM LAB (GRADES 3–6)                            */}
+      {/* ================================================================= */}
+      {mode === 'stemlab' && supportsStemLab && (
+        <StemLabView gradeLevel={gradeLevel} gradeLabel={gradeLabel} />
       )}
     </div>
   );

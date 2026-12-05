@@ -88,6 +88,29 @@ export function computeStrandBreakdowns(student: StudentRecord): StrandBreakdown
   });
 }
 
+export function computeStudentWeakStrandIds(student: StudentRecord): StrandId[] {
+  if (!student.preAttempt && !student.postAttempt) return [];
+  const breakdowns = computeStrandBreakdowns(student);
+  return breakdowns
+    .filter((b) => (b.preTotal > 0 || b.postTotal > 0) && b.latestPercentage < 80)
+    .sort((a, b) => a.latestPercentage - b.latestPercentage)
+    .slice(0, 6)
+    .map((b) => b.strand.id);
+}
+
+export function haveSameStrandIds(
+  a?: readonly StrandId[] | null,
+  b?: readonly StrandId[] | null,
+): boolean {
+  const listA = a ?? [];
+  const listB = b ?? [];
+  if (listA.length !== listB.length) return false;
+  for (let i = 0; i < listA.length; i += 1) {
+    if (listA[i] !== listB[i]) return false;
+  }
+  return true;
+}
+
 export interface CohortStrandStat {
   strandId: StrandId;
   title: string;

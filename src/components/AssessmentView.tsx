@@ -2,10 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, Clock, Eye, Lock, Play, Trash2, Users, Volume2, VolumeX } from 'lucide-react';
 import { useSpeech } from '../context/SpeechContext';
 import { getGradeConfig, getQuestionsByGradeAndPhase } from '../data/grades';
-import { AssessmentAttempt, AssessmentPhase, GradeLevel, StudentRecord } from '../types/assessment';
+import {
+  AssessmentAttempt,
+  AssessmentPhase,
+  GradeLevel,
+  StudentRecord,
+  TeacherPortalCodeRecord,
+} from '../types/assessment';
 import { buildAttemptFromSelections } from '../utils/analytics';
+import { PromptWithKeywordEmphasis, QuestionPromptCard } from './PromptWithKeywordEmphasis';
 import { QuestionVisualCard } from './QuestionVisualCard';
 import { SpeakButton } from './SpeakButton';
+import { TeacherPortalCodeCard } from './TeacherPortalCodeCard';
 
 interface AssessmentViewProps {
   gradeLevel: GradeLevel;
@@ -19,6 +27,9 @@ interface AssessmentViewProps {
   initialPhase?: AssessmentPhase;
   isKioskMode?: boolean;
   onEnterKioskMode?: () => void;
+  teacherCodeRecord?: TeacherPortalCodeRecord | null;
+  onSaveTeacherCode?: (requestedCode?: string) => Promise<void>;
+  onOpenLearnerPortal?: () => void;
 }
 
 function formatDuration(seconds: number): string {
@@ -39,6 +50,9 @@ export function AssessmentView({
   initialPhase = 'pre',
   isKioskMode = false,
   onEnterKioskMode,
+  teacherCodeRecord = null,
+  onSaveTeacherCode,
+  onOpenLearnerPortal,
 }: AssessmentViewProps) {
   const gradeConfig = getGradeConfig(gradeLevel);
   const activeStudent = students.find((s) => s.id === activeStudentId) ?? students[0];
@@ -294,17 +308,7 @@ export function AssessmentView({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <h3 className="flex-1 text-xl font-semibold leading-snug text-slate-900 text-balance">
-                {currentQuestion.prompt}
-              </h3>
-              <SpeakButton
-                compact
-                speechId={`live-q-prompt-${currentQuestion.id}`}
-                label="Read Question"
-                text={currentQuestion.prompt}
-              />
-            </div>
+            <QuestionPromptCard prompt={currentQuestion.prompt} tone="sky" />
 
             {currentQuestion.visual && <QuestionVisualCard visual={currentQuestion.visual} />}
 
@@ -337,9 +341,11 @@ export function AssessmentView({
                       <span className="text-sm font-medium leading-relaxed">{option}</span>
                     </button>
                     <SpeakButton
+                      iconOnly
                       compact
                       speechId={`live-q-opt-${currentQuestion.id}-${idx}`}
-                      label="Listen"
+                      label={`Listen to option ${letter}`}
+                      stopLabel={`Stop reading option ${letter}`}
                       text={`Option ${letter}. ${option}`}
                       className="self-center"
                     />
@@ -838,6 +844,15 @@ export function AssessmentView({
         </div>
       </div>
 
+      {!isKioskMode && onSaveTeacherCode && onOpenLearnerPortal && (
+        <TeacherPortalCodeCard
+          compact
+          teacherCodeRecord={teacherCodeRecord}
+          onSaveCode={onSaveTeacherCode}
+          onOpenLearnerPortal={onOpenLearnerPortal}
+        />
+      )}
+
       {/* Teacher Test Preview Panel */}
       {!isKioskMode && showTeacherPreview && (
         <div className="rounded-xl border border-slate-200 bg-white p-6">
@@ -892,7 +907,9 @@ export function AssessmentView({
                     />
                   </div>
                 </div>
-                <div className="text-sm font-semibold text-slate-900">{q.prompt}</div>
+                <div className="rounded-lg border border-sky-200/70 bg-sky-50/60 px-3.5 py-2.5 text-sm font-semibold text-slate-900">
+                  <PromptWithKeywordEmphasis text={q.prompt} />
+                </div>
                 {q.visual && <QuestionVisualCard visual={q.visual} />}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {q.options.map((opt, optIdx) => {

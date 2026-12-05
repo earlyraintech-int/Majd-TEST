@@ -209,13 +209,13 @@ export function WeaknessAnalyticsView({
       {/* Formal Printable School Report Header (Shown Only When Printing) */}
       <header className="print-only border-b-2 border-[#1E3A6D] pb-4">
         <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <img
               src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
               alt="Majd International School"
-              className="h-11 w-auto object-contain"
+              className="h-11 w-auto shrink-0 object-contain"
             />
-            <div>
+            <div className="min-w-0">
               <div className="text-xs font-bold uppercase tracking-wider text-[#1E3A6D]">
                 Majd International School
               </div>
@@ -224,7 +224,7 @@ export function WeaknessAnalyticsView({
               </h1>
             </div>
           </div>
-          <div className="text-right text-xs text-slate-600">
+          <div className="shrink-0 whitespace-nowrap text-right text-xs text-slate-600">
             <div>
               Report Date: <strong className="text-slate-900">{reportDateLabel}</strong>
             </div>

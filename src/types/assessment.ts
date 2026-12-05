@@ -168,6 +168,16 @@ export interface StudentCodeStats {
   flashcardsReviewed: number;
   lastActivityLabel: string;
   lastActivityAt: string;
+  weakStrandIds?: StrandId[];
+}
+
+export interface TeacherPortalCodeRecord {
+  code: string;
+  ownerUid: string;
+  teacherName: string;
+  active: boolean;
+  excludeFromLeaderboard: true;
+  updatedAtIso: string;
 }
 
 export interface PortalActivityLogItem {
@@ -179,6 +189,26 @@ export interface PortalActivityLogItem {
   gradeLevel: GradeLevel;
   starsDelta: number;
   createdAtIso: string;
+}
+
+export interface PortalSpotlightEntry {
+  studentId: string;
+  firstName: string;
+  gradeLevel: GradeLevel;
+  classSection: string;
+  starsEarned: number;
+  portalVisits: number;
+  totalActivities: number;
+  usageScore: number;
+  lastActivityLabel: string;
+  lastActivityAt: string;
+}
+
+export interface PortalSpotlightData {
+  active: boolean;
+  totalTrackedStudents: number;
+  leaders: PortalSpotlightEntry[];
+  recentVisitors: PortalSpotlightEntry[];
 }
 
 export interface StudentRecord {

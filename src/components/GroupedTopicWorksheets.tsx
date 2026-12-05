@@ -6,6 +6,7 @@ import {
   EyeOff,
   FileText,
   RotateCcw,
+  Sparkles,
   Star,
   XCircle,
 } from 'lucide-react';
@@ -20,12 +21,14 @@ import {
 } from '../utils/kidFeedback';
 import { recordStudentPortalActivity } from '../services/studentCodeService';
 import { FlashcardIllustration } from './FlashcardIllustration';
+import { PromptWithKeywordEmphasis } from './PromptWithKeywordEmphasis';
 import { QuestionVisualCard } from './QuestionVisualCard';
 import { SpeakButton } from './SpeakButton';
 
 interface GroupedTopicWorksheetsProps {
   gradeLevel: GradeLevel;
   selectedStrandId?: StrandId | 'all' | 'weak_only';
+  weakStrandIds?: StrandId[];
   onSelectStrand?: (strandId: StrandId) => void;
   onOpenNotesForStrand?: (strandId: StrandId) => void;
 }
@@ -33,11 +36,34 @@ interface GroupedTopicWorksheetsProps {
 export function GroupedTopicWorksheets({
   gradeLevel,
   selectedStrandId,
+  weakStrandIds = [],
   onSelectStrand,
   onOpenNotesForStrand,
 }: GroupedTopicWorksheetsProps) {
   const gradeConfig = getGradeConfig(gradeLevel);
   const { strands, units, vocabulary, checklist, questions } = gradeConfig;
+
+  const weakRankMap = useMemo(() => {
+    const map = new Map<StrandId, number>();
+    weakStrandIds.forEach((id, idx) => {
+      if (strands.some((s) => s.id === id) && !map.has(id)) {
+        map.set(id, idx);
+      }
+    });
+    return map;
+  }, [weakStrandIds, strands]);
+
+  const orderedStrands = useMemo(() => {
+    if (weakRankMap.size === 0) return strands;
+    return [...strands].sort((a, b) => {
+      const rankA = weakRankMap.get(a.id);
+      const rankB = weakRankMap.get(b.id);
+      if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
+      if (rankA !== undefined) return -1;
+      if (rankB !== undefined) return 1;
+      return 0;
+    });
+  }, [strands, weakRankMap]);
 
   const initialStrand = useMemo(() => {
     if (
@@ -48,8 +74,8 @@ export function GroupedTopicWorksheets({
     ) {
       return selectedStrandId;
     }
-    return strands[0]?.id ?? '';
-  }, [selectedStrandId, strands]);
+    return orderedStrands[0]?.id ?? strands[0]?.id ?? '';
+  }, [selectedStrandId, strands, orderedStrands]);
 
   const [activeStrandId, setActiveStrandId] = useState<StrandId | string>(initialStrand);
   const [selectedMatchTerm, setSelectedMatchTerm] = useState<string | null>(null);
@@ -200,8 +226,10 @@ export function GroupedTopicWorksheets({
 
         {/* Grouped Topic Tabs */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {strands.map((strand) => {
+          {orderedStrands.map((strand) => {
             const isActive = strand.id === activeStrand.id;
+            const priorityIdx = weakRankMap.get(strand.id);
+            const isPriority = priorityIdx !== undefined;
             const topicQCount = questions.filter((q) => q.strandId === strand.id).length;
             const topicVCount = vocabulary.filter((v) => v.strandId === strand.id).length;
             return (
@@ -211,16 +239,28 @@ export function GroupedTopicWorksheets({
                 onClick={() => handleSelectStrandTab(strand.id)}
                 className={`worksheet-topic-card flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors ${
                   isActive
-                    ? 'border-[#0284C7] bg-sky-50'
-                    : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40'
+                    ? isPriority
+                      ? 'border-[#D97706] bg-amber-50'
+                      : 'border-[#0284C7] bg-sky-50'
+                    : isPriority
+                      ? 'border-amber-300 bg-amber-50/50 hover:border-[#D97706] hover:bg-amber-50'
+                      : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                  <span className={`font-mono-tabular font-semibold ${isActive ? 'text-[#0369A1]' : 'text-[#1E3A6D]'}`}>
+                  <span
+                    className={`font-mono-tabular font-semibold ${
+                      isPriority ? 'text-[#B45309]' : isActive ? 'text-[#0369A1]' : 'text-[#1E3A6D]'
+                    }`}
+                  >
                     {strand.code} · Units {strand.units.join(', ')}
                   </span>
                   <span className="font-mono-tabular">
-                    {topicVCount + topicQCount} items
+                    {isPriority ? (
+                      <span className="font-sans font-bold text-[#B45309]">Priority #{priorityIdx + 1}</span>
+                    ) : (
+                      `${topicVCount + topicQCount} items`
+                    )}
                   </span>
                 </div>
                 <div className="mt-1 text-sm font-semibold text-slate-900">{strand.shortTitle}</div>
@@ -235,6 +275,21 @@ export function GroupedTopicWorksheets({
       <article className="worksheet-sheet print-worksheet-sheet rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-8">
         {/* Worksheet Title Header */}
         <header className="border-b border-slate-200 pb-6 space-y-4">
+          {(() => {
+            const activePriorityIdx = weakRankMap.get(activeStrand.id);
+            if (activePriorityIdx === undefined) return null;
+            return (
+              <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-[#D97706] shrink-0" />
+                  <span>
+                    <strong>Priority Topic #{activePriorityIdx + 1} from Your Pre-Test:</strong> Practice{' '}
+                    <strong>{activeStrand.shortTitle}</strong> first to boost your score.
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1">
               <div className="text-xs font-medium text-slate-500">
@@ -368,7 +423,9 @@ export function GroupedTopicWorksheets({
                       </div>
                     </div>
 
-                    <div className="text-sm font-semibold text-slate-900">{q.prompt}</div>
+                    <div className="rounded-lg border border-sky-200/70 bg-sky-50/60 px-4 py-3 text-sm font-semibold text-slate-900">
+                      <PromptWithKeywordEmphasis text={q.prompt} />
+                    </div>
 
                     {q.visual && <QuestionVisualCard visual={q.visual} />}
 

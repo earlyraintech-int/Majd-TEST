@@ -8,6 +8,7 @@ interface SpeakButtonProps {
   label?: string;
   stopLabel?: string;
   compact?: boolean;
+  iconOnly?: boolean;
   className?: string;
 }
 
@@ -17,12 +18,39 @@ export function SpeakButton({
   label = 'Listen',
   stopLabel = 'Stop',
   compact = false,
+  iconOnly = false,
   className = '',
 }: SpeakButtonProps) {
   const { supported, isSpeaking, activeSpeechId, toggleSpeak } = useSpeech();
   if (!supported || !text.trim()) return null;
 
   const isThisSpeaking = isSpeaking && activeSpeechId === speechId;
+
+  if (iconOnly) {
+    return (
+      <button
+        type="button"
+        data-speech-ignore="true"
+        aria-label={isThisSpeaking ? stopLabel : label}
+        title={isThisSpeaking ? stopLabel : label}
+        onClick={(e) => {
+          e.stopPropagation();
+          toggleSpeak(text, speechId);
+        }}
+        className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E3A6D] ${
+          isThisSpeaking
+            ? 'border-[#1E3A6D] bg-[#1E3A6D] text-white hover:bg-[#162C54]'
+            : 'border-slate-200 bg-white text-slate-500 hover:border-[#1E3A6D]/40 hover:bg-slate-50 hover:text-[#1E3A6D]'
+        } ${className}`}
+      >
+        {isThisSpeaking ? (
+          <Square className="h-3.5 w-3.5 fill-current" />
+        ) : (
+          <Volume2 className="h-4 w-4" />
+        )}
+      </button>
+    );
+  }
 
   return (
     <button

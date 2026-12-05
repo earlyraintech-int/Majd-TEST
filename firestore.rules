@@ -178,6 +178,7 @@ service cloud.firestore {
           'flashcardsReviewed',
           'lastActivityLabel',
           'lastActivityAt',
+          'weakStrandIds',
           'createdAt',
           'updatedAt'
         ])
@@ -198,6 +199,14 @@ service cloud.firestore {
         && data.flashcardsReviewed is int && data.flashcardsReviewed >= 0 && data.flashcardsReviewed <= 100000
         && data.lastActivityLabel is string && data.lastActivityLabel.size() <= 120
         && data.lastActivityAt is string && data.lastActivityAt.size() <= 40
+        && (!('weakStrandIds' in data) || (
+          data.weakStrandIds is list &&
+          data.weakStrandIds.size() <= 6 &&
+          (
+            data.weakStrandIds.size() == 0 ||
+            (data.weakStrandIds[0] is string && data.weakStrandIds[0].size() >= 3 && data.weakStrandIds[0].size() <= 40)
+          )
+        ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -231,12 +240,130 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSpotlightLeaderEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll([
+          'studentId',
+          'firstName',
+          'gradeLevel',
+          'classSection',
+          'starsEarned',
+          'portalVisits',
+          'totalActivities',
+          'usageScore',
+          'lastActivityLabel',
+          'lastActivityAt'
+        ])
+        && entry.keys().hasOnly([
+          'studentId',
+          'firstName',
+          'gradeLevel',
+          'classSection',
+          'starsEarned',
+          'portalVisits',
+          'totalActivities',
+          'usageScore',
+          'lastActivityLabel',
+          'lastActivityAt'
+        ])
+        && isValidId(entry.studentId)
+        && entry.firstName is string && entry.firstName.size() >= 1 && entry.firstName.size() <= 80
+        && entry.gradeLevel is string && entry.gradeLevel.size() == 6 && entry.gradeLevel in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+        && entry.classSection is string
+        && entry.classSection.size() == 8
+        && entry.classSection in ['Grade 1A', 'Grade 1B', 'Grade 1C', 'Grade 2A', 'Grade 2B', 'Grade 2C', 'Grade 3A', 'Grade 3B', 'Grade 3C', 'Grade 4A', 'Grade 4B', 'Grade 4C', 'Grade 5A', 'Grade 5B', 'Grade 5C', 'Grade 6A', 'Grade 6B', 'Grade 6C']
+        && entry.starsEarned is int && entry.starsEarned >= 0 && entry.starsEarned <= 100000
+        && entry.portalVisits is int && entry.portalVisits >= 0 && entry.portalVisits <= 100000
+        && entry.totalActivities is int && entry.totalActivities >= 0 && entry.totalActivities <= 400000
+        && entry.usageScore is int && entry.usageScore >= 0 && entry.usageScore <= 1000000
+        && entry.lastActivityLabel is string && entry.lastActivityLabel.size() <= 120
+        && entry.lastActivityAt is string && entry.lastActivityAt.size() <= 40;
+    }
+
+    function isValidPortalSpotlight(data) {
+      return data.keys().hasAll([
+          'active',
+          'totalTrackedStudents',
+          'leaders',
+          'recentVisitors',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'active',
+          'totalTrackedStudents',
+          'leaders',
+          'recentVisitors',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.active is bool
+        && data.totalTrackedStudents is int && data.totalTrackedStudents >= 0 && data.totalTrackedStudents <= 5000
+        && data.leaders is list && data.leaders.size() <= 10
+        && (data.leaders.size() == 0 || isValidSpotlightLeaderEntry(data.leaders[0]))
+        && data.recentVisitors is list && data.recentVisitors.size() <= 8
+        && (data.recentVisitors.size() == 0 || isValidSpotlightLeaderEntry(data.recentVisitors[0]))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeacherPortalCodeDoc(data, code) {
+      return data.keys().hasAll([
+          'code',
+          'ownerUid',
+          'teacherName',
+          'active',
+          'excludeFromLeaderboard',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'ownerUid',
+          'teacherName',
+          'active',
+          'excludeFromLeaderboard',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidStudentCode(data.code) && data.code == code
+        && isValidId(data.ownerUid)
+        && data.teacherName is string && data.teacherName.size() >= 2 && data.teacherName.size() <= 80
+        && data.active is bool
+        && data.excludeFromLeaderboard is bool && data.excludeFromLeaderboard == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -----------------------------------------------------------------------
     // Collection Rules
     // -----------------------------------------------------------------------
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && isVerifiedUser() && (request.auth.uid == adminId || isAdmin());
       allow list, create, update, delete: if false;
+    }
+
+    match /portalSpotlight/{spotlightId} {
+      allow get: if spotlightId == 'topLearners' && (resource == null || existing().active == true);
+      allow list: if false;
+
+      allow create: if spotlightId == 'topLearners'
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidPortalSpotlight(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if spotlightId == 'topLearners'
+        && isVerifiedUser()
+        && isAdmin()
+        && isValidPortalSpotlight(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if spotlightId == 'topLearners'
+        && isVerifiedUser()
+        && isAdmin();
     }
 
     match /students/{studentId} {
@@ -426,6 +553,46 @@ service cloud.firestore {
           && isVerifiedUser()
           && (isAdmin() || existing().ownerUid == request.auth.uid);
       }
+    }
+
+    match /teacherPortalCodes/{code} {
+      allow get: if isValidStudentCode(code) && (
+        (isVerifiedUser() && (isAdmin() || existing().ownerUid == request.auth.uid)) ||
+        existing().active == true
+      );
+
+      allow list: if isVerifiedUser()
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
+
+      allow create: if isValidStudentCode(code)
+        && isVerifiedUser()
+        && isValidTeacherPortalCodeDoc(incoming(), code)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidStudentCode(code)
+        && isVerifiedUser()
+        && isValidTeacherPortalCodeDoc(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'teacherName',
+              'active',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidStudentCode(code)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerUid == request.auth.uid);
     }
   }
 }

@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Download, KeyRound, Printer, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Download, KeyRound, Printer, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
 import { normalizeStudentCode } from '../services/studentCodeService';
-import { GradeLevel, StudentRecord } from '../types/assessment';
-import { computeCohortSummary, computeStrandBreakdowns } from '../utils/analytics';
+import { GradeLevel, StudentRecord, TeacherPortalCodeRecord } from '../types/assessment';
+import {
+  computeCohortSummary,
+  computeStrandBreakdowns,
+  computeStudentWeakStrandIds,
+  haveSameStrandIds,
+} from '../utils/analytics';
 import { CohortAnalyticsGraphs } from './AnalyticsGraphs';
 import { SpeakButton } from './SpeakButton';
+import { TeacherPortalCodeCard } from './TeacherPortalCodeCard';
 
 interface ClassOverviewViewProps {
   gradeLevel: GradeLevel;
@@ -16,6 +22,11 @@ interface ClassOverviewViewProps {
   onDeleteStudent?: (studentId: string) => Promise<void>;
   onAssignStudentCode?: (studentId: string, requestedCode?: string) => Promise<string>;
   onGenerateMissingCodes?: () => Promise<number>;
+  onSyncWeakTopics?: () => Promise<number>;
+  teacherCodeRecord?: TeacherPortalCodeRecord | null;
+  onSaveTeacherCode?: (requestedCode?: string) => Promise<void>;
+  onToggleTeacherCodeActive?: (active: boolean) => Promise<void>;
+  onOpenLearnerPortal?: () => void;
 }
 
 export function ClassOverviewView({
@@ -27,6 +38,11 @@ export function ClassOverviewView({
   onDeleteStudent,
   onAssignStudentCode,
   onGenerateMissingCodes,
+  onSyncWeakTopics,
+  teacherCodeRecord = null,
+  onSaveTeacherCode,
+  onToggleTeacherCodeActive,
+  onOpenLearnerPortal,
 }: ClassOverviewViewProps) {
   const [sectionFilter, setSectionFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -38,6 +54,8 @@ export function ClassOverviewView({
   const [savingCodeId, setSavingCodeId] = useState<string | null>(null);
   const [codeError, setCodeError] = useState('');
   const [generatingCodes, setGeneratingCodes] = useState(false);
+  const [syncingWeakTopics, setSyncingWeakTopics] = useState(false);
+  const [weakSyncStatus, setWeakSyncStatus] = useState('');
 
   const gradeConfig = getGradeConfig(gradeLevel);
 
@@ -47,10 +65,21 @@ export function ClassOverviewView({
     setDeleteError('');
     setEditingCodeId(null);
     setCodeError('');
+    setWeakSyncStatus('');
   }, [gradeLevel]);
 
   const missingCodeCount = useMemo(
     () => students.filter((s) => !s.studentCode || !s.portalStats).length,
+    [students],
+  );
+
+  const outdatedWeakSyncCount = useMemo(
+    () =>
+      students.filter((s) => {
+        if (!s.portalStats || (!s.preAttempt && !s.postAttempt)) return false;
+        const expected = computeStudentWeakStrandIds(s);
+        return !haveSameStrandIds(s.portalStats.weakStrandIds, expected);
+      }).length,
     [students],
   );
 
@@ -133,13 +162,13 @@ export function ClassOverviewView({
       {/* Formal Printable Class Report Header (Shown Only When Printing) */}
       <header className="print-only border-b-2 border-[#1E3A6D] pb-4">
         <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <img
               src="/assets/aistudio/Screenshot_2026-10-31_110225_7db56bb8.png"
               alt="Majd International School"
-              className="h-11 w-auto object-contain"
+              className="h-11 w-auto shrink-0 object-contain"
             />
-            <div>
+            <div className="min-w-0">
               <div className="text-xs font-bold uppercase tracking-wider text-[#1E3A6D]">
                 Majd International School
               </div>
@@ -148,7 +177,7 @@ export function ClassOverviewView({
               </h1>
             </div>
           </div>
-          <div className="text-right text-xs text-slate-600">
+          <div className="shrink-0 whitespace-nowrap text-right text-xs text-slate-600">
             <div>
               Report Date: <strong className="text-slate-900">{reportDateLabel}</strong>
             </div>
@@ -372,6 +401,15 @@ export function ClassOverviewView({
         </div>
       </div>
 
+      {onSaveTeacherCode && onOpenLearnerPortal && (
+        <TeacherPortalCodeCard
+          teacherCodeRecord={teacherCodeRecord}
+          onSaveCode={onSaveTeacherCode}
+          onToggleActive={onToggleTeacherCodeActive}
+          onOpenLearnerPortal={onOpenLearnerPortal}
+        />
+      )}
+
       {/* Individual Student Roster Table */}
       <div className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
@@ -381,32 +419,72 @@ export function ClassOverviewView({
               View student entry codes, home portal engagement, diagnostic scores, and individual weakness reports.
             </p>
           </div>
-          {onGenerateMissingCodes && missingCodeCount > 0 && (
-            <button
-              type="button"
-              disabled={generatingCodes}
-              onClick={async () => {
-                setGeneratingCodes(true);
-                setCodeError('');
-                try {
-                  await onGenerateMissingCodes();
-                } catch (err) {
-                  setCodeError(err instanceof Error ? err.message : 'Unable to generate student codes.');
-                } finally {
-                  setGeneratingCodes(false);
-                }
-              }}
-              className="no-print inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-[#0369A1] hover:bg-sky-100 disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              <span>
-                {generatingCodes
-                  ? 'Generating Codes...'
-                  : `Generate Missing Codes (${missingCodeCount})`}
-              </span>
-            </button>
-          )}
+          <div className="no-print flex flex-wrap items-center gap-2">
+            {onSyncWeakTopics && outdatedWeakSyncCount > 0 && (
+              <button
+                type="button"
+                disabled={syncingWeakTopics}
+                onClick={async () => {
+                  setSyncingWeakTopics(true);
+                  setCodeError('');
+                  setWeakSyncStatus('');
+                  try {
+                    const updated = await onSyncWeakTopics();
+                    setWeakSyncStatus(
+                      updated > 0
+                        ? `Synced weak-topic focus to ${updated} student ${updated === 1 ? 'entry code' : 'entry codes'} for Home Revision.`
+                        : 'All student entry codes are already up to date.',
+                    );
+                  } catch (err) {
+                    setCodeError(err instanceof Error ? err.message : 'Unable to sync weak topics.');
+                  } finally {
+                    setSyncingWeakTopics(false);
+                  }
+                }}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#D97706]" />
+                <span>
+                  {syncingWeakTopics
+                    ? 'Syncing Weak Topics...'
+                    : `Sync Weak Topics (${outdatedWeakSyncCount})`}
+                </span>
+              </button>
+            )}
+
+            {onGenerateMissingCodes && missingCodeCount > 0 && (
+              <button
+                type="button"
+                disabled={generatingCodes}
+                onClick={async () => {
+                  setGeneratingCodes(true);
+                  setCodeError('');
+                  try {
+                    await onGenerateMissingCodes();
+                  } catch (err) {
+                    setCodeError(err instanceof Error ? err.message : 'Unable to generate student codes.');
+                  } finally {
+                    setGeneratingCodes(false);
+                  }
+                }}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-[#0369A1] hover:bg-sky-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>
+                  {generatingCodes
+                    ? 'Generating Codes...'
+                    : `Generate Missing Codes (${missingCodeCount})`}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {weakSyncStatus && (
+          <div className="no-print mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+            {weakSyncStatus}
+          </div>
+        )}
 
         {codeError && (
           <div className="no-print mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">

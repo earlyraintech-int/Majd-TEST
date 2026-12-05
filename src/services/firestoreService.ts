@@ -21,14 +21,20 @@ import {
   GradeLevel,
   PortalActivityLogItem,
   PortalActivityType,
+  PortalSpotlightEntry,
+  StrandId,
   StudentCodeStats,
   StudentRecord,
+  TeacherPortalCodeRecord,
 } from '../types/assessment';
+import { computeStudentWeakStrandIds, haveSameStrandIds } from '../utils/analytics';
 import {
   extractStudentFirstName,
   generateSimpleStudentCode,
+  generateTeacherCheckCode,
   isValidStudentCodeFormat,
   normalizeStudentCode,
+  sanitizeWeakStrandIds,
 } from './studentCodeService';
 
 const ALLOWED_SECTIONS = [
@@ -123,7 +129,120 @@ function parseStudentCodeDoc(codeId: string, data: Record<string, unknown>): Stu
     flashcardsReviewed: readCount(data.flashcardsReviewed),
     lastActivityLabel: typeof data.lastActivityLabel === 'string' ? data.lastActivityLabel : '',
     lastActivityAt: typeof data.lastActivityAt === 'string' ? data.lastActivityAt : '',
+    weakStrandIds: sanitizeWeakStrandIds(data.weakStrandIds),
   };
+}
+
+let lastSyncedSpotlightSignature = '';
+let spotlightSyncInFlight = false;
+
+function toSpotlightEntry(stats: StudentCodeStats): PortalSpotlightEntry | null {
+  const studentId = stats.studentId.trim();
+  if (!studentId || !/^[a-zA-Z0-9_\-]+$/.test(studentId) || studentId.length > 128) {
+    return null;
+  }
+  const safeGrade = sanitizeGradeLevel(stats.gradeLevel, stats.classSection);
+  const safeSection = sanitizeSection(stats.classSection, safeGrade);
+  const firstName = extractStudentFirstName(stats.studentFirstName).slice(0, 80) || 'Student';
+  const starsEarned = Math.max(0, Math.min(100000, Math.round(stats.starsEarned)));
+  const portalVisits = Math.max(0, Math.min(100000, Math.round(stats.portalVisits)));
+  const totalActivities = Math.max(
+    0,
+    Math.min(
+      400000,
+      Math.round(
+        stats.gamesCompleted + stats.worksheetsCompleted + stats.flashcardsReviewed + stats.notesViewed,
+      ),
+    ),
+  );
+  const usageScore = Math.max(
+    0,
+    Math.min(1000000, totalActivities * 10 + portalVisits * 3 + starsEarned),
+  );
+
+  return {
+    studentId,
+    firstName,
+    gradeLevel: safeGrade,
+    classSection: safeSection,
+    starsEarned,
+    portalVisits,
+    totalActivities,
+    usageScore,
+    lastActivityLabel: stats.lastActivityLabel.trim().slice(0, 120),
+    lastActivityAt: stats.lastActivityAt.trim().slice(0, 40),
+  };
+}
+
+async function syncPortalSpotlightFromCodes(codes: Iterable<StudentCodeStats>): Promise<void> {
+  if (spotlightSyncInFlight) return;
+  const entries: PortalSpotlightEntry[] = [];
+  let totalTrackedStudents = 0;
+
+  for (const codeStats of codes) {
+    if (!codeStats.active) continue;
+    const entry = toSpotlightEntry(codeStats);
+    if (!entry) continue;
+    totalTrackedStudents += 1;
+    if (entry.usageScore > 0 || entry.portalVisits > 0 || entry.totalActivities > 0 || entry.starsEarned > 0) {
+      entries.push(entry);
+    }
+  }
+
+  const leaders = [...entries]
+    .sort((a, b) => {
+      if (b.usageScore !== a.usageScore) return b.usageScore - a.usageScore;
+      if (b.totalActivities !== a.totalActivities) return b.totalActivities - a.totalActivities;
+      if (b.starsEarned !== a.starsEarned) return b.starsEarned - a.starsEarned;
+      if (b.portalVisits !== a.portalVisits) return b.portalVisits - a.portalVisits;
+      return b.lastActivityAt.localeCompare(a.lastActivityAt);
+    })
+    .slice(0, 3);
+
+  const recentVisitors = entries
+    .filter((entry) => entry.portalVisits > 0)
+    .sort((a, b) => {
+      const timeCmp = b.lastActivityAt.localeCompare(a.lastActivityAt);
+      if (timeCmp !== 0) return timeCmp;
+      if (b.portalVisits !== a.portalVisits) return b.portalVisits - a.portalVisits;
+      return b.usageScore - a.usageScore;
+    })
+    .slice(0, 8);
+
+  const clampedTotal = Math.max(0, Math.min(5000, totalTrackedStudents));
+  const signature = JSON.stringify({ totalTrackedStudents: clampedTotal, leaders, recentVisitors });
+  if (signature === lastSyncedSpotlightSignature) {
+    return;
+  }
+
+  spotlightSyncInFlight = true;
+  const spotlightRef = doc(db, 'portalSpotlight', 'topLearners');
+  try {
+    const existingSnap = await getDoc(spotlightRef);
+    if (existingSnap.exists() && existingSnap.data()?.createdAt) {
+      await updateDoc(spotlightRef, {
+        active: true,
+        totalTrackedStudents: clampedTotal,
+        leaders,
+        recentVisitors,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(spotlightRef, {
+        active: true,
+        totalTrackedStudents: clampedTotal,
+        leaders,
+        recentVisitors,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    lastSyncedSpotlightSignature = signature;
+  } catch (err) {
+    console.warn('Unable to sync portal spotlight:', err);
+  } finally {
+    spotlightSyncInFlight = false;
+  }
 }
 
 function buildAnswersMap(attempt: AssessmentAttempt, gradeLevel: GradeLevel): Record<string, number> {
@@ -314,6 +433,9 @@ export function subscribeStudentsFromFirestore(
       }
       codesByStudentId = nextByStudent;
       codesByCode = nextByCode;
+      if (isAdmin) {
+        void syncPortalSpotlightFromCodes(nextByCode.values());
+      }
       if (latestStudentDocs) {
         void rebuildAndEmit();
       }
@@ -389,9 +511,11 @@ async function createStudentCodeDocument(params: {
   gradeLevel: GradeLevel;
   classSection: string;
   preserveStats?: StudentCodeStats;
+  weakStrandIds?: StrandId[];
 }): Promise<void> {
-  const { uid, code, studentId, studentName, gradeLevel, classSection, preserveStats } = params;
+  const { uid, code, studentId, studentName, gradeLevel, classSection, preserveStats, weakStrandIds } = params;
   const codePath = `studentCodes/${code}`;
+  const effectiveWeakStrandIds = sanitizeWeakStrandIds(weakStrandIds ?? preserveStats?.weakStrandIds);
   try {
     await setDoc(doc(db, 'studentCodes', code), {
       code,
@@ -409,6 +533,7 @@ async function createStudentCodeDocument(params: {
       flashcardsReviewed: preserveStats?.flashcardsReviewed ?? 0,
       lastActivityLabel: preserveStats?.lastActivityLabel ?? '',
       lastActivityAt: preserveStats?.lastActivityAt ?? '',
+      weakStrandIds: effectiveWeakStrandIds,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -489,7 +614,19 @@ export async function assignStudentCodeInFirestore(params: {
   }
 
   const oldCode = student.studentCode;
+  const weakStrandIds = computeStudentWeakStrandIds(student);
   if (oldCode === nextCode && student.portalStats) {
+    if (!haveSameStrandIds(student.portalStats.weakStrandIds, weakStrandIds)) {
+      const codePath = `studentCodes/${nextCode}`;
+      try {
+        await updateDoc(doc(db, 'studentCodes', nextCode), {
+          weakStrandIds,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, codePath);
+      }
+    }
     return nextCode;
   }
 
@@ -501,6 +638,7 @@ export async function assignStudentCodeInFirestore(params: {
     gradeLevel: safeGrade,
     classSection: safeSection,
     preserveStats: student.portalStats,
+    weakStrandIds,
   });
 
   const studentPath = `students/${student.id}`;
@@ -568,10 +706,24 @@ export async function saveAttemptToFirestore(
   const studentRef = doc(db, 'students', student.id);
   const studentPath = `students/${student.id}`;
 
+  const resolvedWeakStrandIds = computeStudentWeakStrandIds({
+    ...student,
+    gradeLevel: safeGrade,
+    classSection: safeSection,
+    preAttempt: attempt.phase === 'pre' ? attempt : student.preAttempt,
+    postAttempt: attempt.phase === 'post' ? attempt : student.postAttempt,
+  });
+
+  let resolvedStudentCode = student.studentCode ?? '';
+  let createdFreshCodeDoc = false;
+
   try {
     const existingStudent = await getDoc(studentRef);
     if (!existingStudent.exists()) {
-      const code = student.studentCode ?? generateSimpleStudentCode();
+      const code = student.studentCode && isValidStudentCodeFormat(student.studentCode)
+        ? student.studentCode
+        : generateSimpleStudentCode();
+      resolvedStudentCode = code;
       await setDoc(studentRef, {
         ownerUid: uid,
         name: sanitizeName(student.name),
@@ -589,7 +741,14 @@ export async function saveAttemptToFirestore(
         studentName: student.name,
         gradeLevel: safeGrade,
         classSection: safeSection,
+        weakStrandIds: resolvedWeakStrandIds,
       });
+      createdFreshCodeDoc = true;
+    } else {
+      const existingData = existingStudent.data();
+      if (typeof existingData.studentCode === 'string' && isValidStudentCodeFormat(existingData.studentCode)) {
+        resolvedStudentCode = existingData.studentCode;
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, studentPath);
@@ -654,6 +813,50 @@ export async function saveAttemptToFirestore(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, studentPath);
   }
+
+  if (!createdFreshCodeDoc && resolvedStudentCode && isValidStudentCodeFormat(resolvedStudentCode)) {
+    const codePath = `studentCodes/${resolvedStudentCode}`;
+    try {
+      const codeRef = doc(db, 'studentCodes', resolvedStudentCode);
+      const codeSnap = await getDoc(codeRef);
+      if (codeSnap.exists()) {
+        await updateDoc(codeRef, {
+          weakStrandIds: resolvedWeakStrandIds,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, codePath);
+    }
+  }
+}
+
+export async function syncWeakStrandIdsToCodesInFirestore(
+  students: StudentRecord[],
+): Promise<number> {
+  let syncedCount = 0;
+
+  for (const stu of students) {
+    if (!stu.preAttempt && !stu.postAttempt) continue;
+    const code = stu.portalStats?.code ?? stu.studentCode;
+    if (!code || !isValidStudentCodeFormat(code) || !stu.portalStats) continue;
+
+    const desiredWeak = computeStudentWeakStrandIds(stu);
+    if (haveSameStrandIds(stu.portalStats.weakStrandIds, desiredWeak)) continue;
+
+    const codePath = `studentCodes/${code}`;
+    try {
+      await updateDoc(doc(db, 'studentCodes', code), {
+        weakStrandIds: desiredWeak,
+        updatedAt: serverTimestamp(),
+      });
+      syncedCount += 1;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, codePath);
+    }
+  }
+
+  return syncedCount;
 }
 
 export async function updateChecklistInFirestore(studentId: string, checklistIds: string[]): Promise<void> {
@@ -737,5 +940,160 @@ export async function seedSampleCohortToFirestore(uid: string, gradeLevel: Grade
     if (stu.postAttempt) {
       await saveAttemptToFirestore(uid, stu, stu.postAttempt);
     }
+  }
+}
+
+export function subscribeTeacherPortalCode(
+  uid: string,
+  onUpdate: (record: TeacherPortalCodeRecord | null) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  const teacherCodesPath = 'teacherPortalCodes';
+  const teacherCodesQuery = query(collection(db, teacherCodesPath), where('ownerUid', '==', uid));
+
+  return onSnapshot(
+    teacherCodesQuery,
+    (snapshot) => {
+      if (snapshot.empty) {
+        onUpdate(null);
+        return;
+      }
+
+      const records: TeacherPortalCodeRecord[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const updatedAtIso = data.updatedAt instanceof Timestamp ? data.updatedAt.toDate().toISOString() : '';
+        return {
+          code: typeof data.code === 'string' ? data.code : d.id,
+          ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : uid,
+          teacherName:
+            typeof data.teacherName === 'string' && data.teacherName.trim().length >= 2
+              ? data.teacherName.trim()
+              : 'Teacher',
+          active: data.active === true,
+          excludeFromLeaderboard: true,
+          updatedAtIso,
+        };
+      });
+
+      records.sort((a, b) => {
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        return b.updatedAtIso.localeCompare(a.updatedAtIso);
+      });
+
+      onUpdate(records[0] ?? null);
+    },
+    (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+      }
+    },
+  );
+}
+
+export async function createOrUpdateTeacherPortalCode(params: {
+  uid: string;
+  teacherName: string;
+  requestedCode?: string;
+  currentCode?: string;
+  existingStudentCodes?: Set<string>;
+}): Promise<TeacherPortalCodeRecord> {
+  const { uid, teacherName, requestedCode, currentCode, existingStudentCodes } = params;
+
+  let nextCode: string;
+  if (requestedCode !== undefined && requestedCode.trim().length > 0) {
+    nextCode = normalizeStudentCode(requestedCode);
+    if (!isValidStudentCodeFormat(nextCode)) {
+      throw new Error('Teacher code must be 3 to 16 characters using letters, numbers, or hyphens (e.g. TCH-MAJD).');
+    }
+  } else {
+    nextCode = generateTeacherCheckCode(existingStudentCodes);
+  }
+
+  if (existingStudentCodes && existingStudentCodes.has(nextCode)) {
+    throw new Error(`Code ${nextCode} is already assigned to a student. Please pick a different Teacher Check Code.`);
+  }
+
+  try {
+    const studentCollision = await getDoc(doc(db, 'studentCodes', nextCode));
+    if (studentCollision.exists()) {
+      throw new Error(`Code ${nextCode} is already assigned to a student. Please pick a different Teacher Check Code.`);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('already assigned to a student')) {
+      throw err;
+    }
+  }
+
+  if (nextCode !== currentCode) {
+    try {
+      const existingTeacherSnap = await getDoc(doc(db, 'teacherPortalCodes', nextCode));
+      if (existingTeacherSnap.exists() && existingTeacherSnap.data()?.ownerUid !== uid) {
+        throw new Error(`Code ${nextCode} is already used by another teacher. Please choose a different code.`);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('already used by another teacher')) {
+        throw err;
+      }
+    }
+  }
+
+  const trimmedName = teacherName.trim().slice(0, 80);
+  const safeTeacherName = trimmedName.length >= 2 ? trimmedName : 'Majd Teacher';
+  const codeRef = doc(db, 'teacherPortalCodes', nextCode);
+  const codePath = `teacherPortalCodes/${nextCode}`;
+
+  try {
+    const existingSelfSnap = currentCode === nextCode ? await getDoc(codeRef) : null;
+    if (existingSelfSnap && existingSelfSnap.exists()) {
+      await updateDoc(codeRef, {
+        teacherName: safeTeacherName,
+        active: true,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(codeRef, {
+        code: nextCode,
+        ownerUid: uid,
+        teacherName: safeTeacherName,
+        active: true,
+        excludeFromLeaderboard: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, codePath);
+  }
+
+  if (currentCode && currentCode !== nextCode && isValidStudentCodeFormat(currentCode)) {
+    try {
+      await deleteDoc(doc(db, 'teacherPortalCodes', currentCode));
+    } catch {
+      // Best-effort cleanup of previous teacher check code
+    }
+  }
+
+  return {
+    code: nextCode,
+    ownerUid: uid,
+    teacherName: safeTeacherName,
+    active: true,
+    excludeFromLeaderboard: true,
+    updatedAtIso: new Date().toISOString(),
+  };
+}
+
+export async function toggleTeacherPortalCodeActive(code: string, active: boolean): Promise<void> {
+  if (!isValidStudentCodeFormat(code)) {
+    throw new Error('Invalid teacher code format.');
+  }
+  const codePath = `teacherPortalCodes/${code}`;
+  try {
+    await updateDoc(doc(db, 'teacherPortalCodes', code), {
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, codePath);
   }
 }

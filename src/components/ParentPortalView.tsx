@@ -1,9 +1,10 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Award, CheckCircle2, KeyRound, Star, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowRight, Award, CheckCircle2, KeyRound, ShieldCheck, Sparkles, Star, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
 import {
   LinkedStudentSession,
   clearLinkedStudentCode,
+  fetchPortalSpotlight,
   getLinkedStudentCode,
   normalizeStudentCode,
   subscribeActiveStudentCode,
@@ -19,10 +20,11 @@ import {
   setKidSoundEnabled,
   subscribeKidFeedback,
 } from '../utils/kidFeedback';
-import { GradeLevel, StrandId } from '../types/assessment';
+import { GradeLevel, PortalSpotlightData, StrandId } from '../types/assessment';
 import { CelebrationConfetti } from './CelebrationConfetti';
 import { GroupedTopicWorksheets } from './GroupedTopicWorksheets';
 import { InteractivePracticeDeck } from './InteractivePracticeDeck';
+import { PortalSpotlightModal } from './PortalSpotlightModal';
 import { RevisionGuideView, RevisionTab } from './RevisionGuideView';
 import { StemBadgesShelf } from './StemBadgesShelf';
 
@@ -36,7 +38,6 @@ interface ParentPortalViewProps {
 }
 
 const ALL_GRADES: GradeLevel[] = ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6'];
-const EMPTY_WEAK_STRANDS = new Set<StrandId>();
 
 function loadParentChecklist(gradeLevel: GradeLevel): string[] {
   if (typeof window === 'undefined') return [];
@@ -57,6 +58,7 @@ export function ParentPortalView({
   onChangePage,
 }: ParentPortalViewProps) {
   const [selectedStrandFilter, setSelectedStrandFilter] = useState<StrandId | 'all' | 'weak_only'>('all');
+  const [priorityFocusEnabled, setPriorityFocusEnabled] = useState(true);
   const [checkedByGrade, setCheckedByGrade] = useState<Record<string, string[]>>({});
   const [revisionTabRequest, setRevisionTabRequest] = useState<{ tab: RevisionTab; nonce: number }>({
     tab: 'notes',
@@ -74,11 +76,37 @@ export function ParentPortalView({
   const [codeError, setCodeError] = useState('');
   const [editingCode, setEditingCode] = useState(false);
 
+  // One-minute spotlight popup state shown when visiting the learner portal
+  const [showSpotlightModal, setShowSpotlightModal] = useState(true);
+  const [loadingSpotlight, setLoadingSpotlight] = useState(true);
+  const [spotlightData, setSpotlightData] = useState<PortalSpotlightData | null>(null);
+
+  const loadSpotlight = async () => {
+    setLoadingSpotlight(true);
+    try {
+      const data = await fetchPortalSpotlight();
+      setSpotlightData(data);
+    } finally {
+      setLoadingSpotlight(false);
+    }
+  };
+
   useEffect(() => {
-    trackSessionPortalVisitIfLinked();
-    return subscribeActiveStudentCode(() => {
+    let cancelled = false;
+    const initSpotlight = async () => {
+      await trackSessionPortalVisitIfLinked();
+      if (!cancelled) {
+        await loadSpotlight();
+      }
+    };
+    void initSpotlight();
+    const unsubCode = subscribeActiveStudentCode(() => {
       setLinkedStudent(getLinkedStudentCode());
     });
+    return () => {
+      cancelled = true;
+      unsubCode();
+    };
   }, []);
 
   useEffect(() => {
@@ -90,7 +118,8 @@ export function ParentPortalView({
 
   useEffect(() => {
     setSelectedStrandFilter('all');
-  }, [selectedGrade]);
+    setPriorityFocusEnabled(true);
+  }, [selectedGrade, linkedStudent?.code]);
 
   useEffect(() => {
     if (!pendingEntryGrade) return undefined;
@@ -131,13 +160,18 @@ export function ParentPortalView({
     setLinkingCode(true);
     try {
       const session = await verifyAndLinkStudentCode(codeInput);
-      const targetGrade = pendingEntryGrade ? session.gradeLevel : selectedGrade ?? session.gradeLevel;
+      const targetGrade = pendingEntryGrade ?? selectedGrade ?? 'grade1';
       setCodeInput('');
       setEditingCode(false);
       setPendingEntryGrade(null);
-      onSelectGrade(targetGrade);
+      if (session.isTeacherPreview) {
+        onSelectGrade(targetGrade);
+      } else {
+        void loadSpotlight();
+        onSelectGrade(session.gradeLevel);
+      }
     } catch (err) {
-      setCodeError(err instanceof Error ? err.message : 'Unable to verify student code.');
+      setCodeError(err instanceof Error ? err.message : 'Unable to verify entry code.');
     } finally {
       setLinkingCode(false);
     }
@@ -160,10 +194,25 @@ export function ParentPortalView({
     }
   };
 
+  const linkedWeakStrandIds: StrandId[] = useMemo(() => {
+    if (!linkedStudent || linkedStudent.isTeacherPreview || linkedStudent.gradeLevel !== gradeLevel) {
+      return [];
+    }
+    const validIds = new Set(strands.map((s) => s.id));
+    return (linkedStudent.weakStrandIds ?? []).filter((id) => validIds.has(id));
+  }, [linkedStudent, gradeLevel, strands]);
+
+  const weakStrandSet = useMemo(() => new Set<StrandId>(linkedWeakStrandIds), [linkedWeakStrandIds]);
+
   const effectivePracticeFilter: StrandId | 'all' | 'weak_only' = useMemo(() => {
-    if (selectedStrandFilter === 'all' || selectedStrandFilter === 'weak_only') return 'all';
+    if (selectedStrandFilter === 'weak_only') {
+      return linkedWeakStrandIds.length > 0 ? 'weak_only' : 'all';
+    }
+    if (selectedStrandFilter === 'all') {
+      return priorityFocusEnabled && linkedWeakStrandIds.length > 0 ? 'weak_only' : 'all';
+    }
     return strands.some((s) => s.id === selectedStrandFilter) ? selectedStrandFilter : 'all';
-  }, [selectedStrandFilter, strands]);
+  }, [selectedStrandFilter, priorityFocusEnabled, linkedWeakStrandIds.length, strands]);
 
   // SCREEN 1: COLOURFUL SOLID-PALETTE GRADE PICKER (NO GRADIENTS)
   const GRADE_THEMES: Record<
@@ -274,59 +323,118 @@ export function ParentPortalView({
                   {stars > 0 ? `${stars} Stars Earned` : 'Earn Stars as You Learn!'}
                 </span>
               </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSpotlightModal(true);
+                  void loadSpotlight();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-white/25 whitespace-nowrap shrink-0"
+              >
+                <Trophy className="h-3.5 w-3.5 text-amber-300" />
+                <span>Top Learners</span>
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Linked Returning Student Banner (Only shown after code is linked on this machine) */}
+        <PortalSpotlightModal
+          isOpen={showSpotlightModal}
+          loading={loadingSpotlight}
+          data={spotlightData}
+          currentStudentId={linkedStudent?.isTeacherPreview ? undefined : linkedStudent?.studentId}
+          onClose={() => setShowSpotlightModal(false)}
+        />
+
+        {/* Linked Returning Student or Teacher Preview Banner */}
         {linkedStudent && (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-3.5">
-              <div className="flex items-center gap-3 text-xs sm:text-sm text-emerald-950">
-                <CheckCircle2 className="h-5 w-5 text-[#059669] shrink-0" />
-                <div>
-                  <span className="font-bold">Welcome back, {linkedStudent.studentFirstName}!</span>{' '}
-                  <span className="text-emerald-800">
-                    ({linkedStudent.classSection}) · Code{' '}
-                    <strong className="font-mono-tabular">{linkedStudent.code}</strong>
-                  </span>
+            {linkedStudent.isTeacherPreview ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-5 py-3.5">
+                <div className="flex items-center gap-3 text-xs sm:text-sm text-indigo-950">
+                  <ShieldCheck className="h-5 w-5 text-[#4F46E5] shrink-0" />
+                  <div>
+                    <span className="font-bold">Teacher Preview Mode ({linkedStudent.studentFirstName})</span>{' '}
+                    <span className="text-indigo-800">
+                      · Code <strong className="font-mono-tabular">{linkedStudent.code}</strong> · Open any grade below — excluded from leaderboard &amp; student stats
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCode((prev) => !prev);
+                      setCodeInput('');
+                      setCodeError('');
+                    }}
+                    className="rounded-lg border border-indigo-300 bg-white px-3 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-100/60 whitespace-nowrap shrink-0"
+                  >
+                    Switch Code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearLinkedStudentCode();
+                      setEditingCode(false);
+                      setCodeError('');
+                    }}
+                    title="Exit teacher preview mode"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Exit Check</span>
+                  </button>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onSelectGrade(linkedStudent.gradeLevel)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#047857] whitespace-nowrap shrink-0"
-                >
-                  <span>Open {getGradeConfig(linkedStudent.gradeLevel).label}</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingCode((prev) => !prev);
-                    setCodeInput('');
-                    setCodeError('');
-                  }}
-                  className="rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60 whitespace-nowrap shrink-0"
-                >
-                  Switch Student
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearLinkedStudentCode();
-                    setEditingCode(false);
-                    setCodeError('');
-                  }}
-                  title="Unlink code on this machine"
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  <span>Clear</span>
-                </button>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-3.5">
+                <div className="flex items-center gap-3 text-xs sm:text-sm text-emerald-950">
+                  <CheckCircle2 className="h-5 w-5 text-[#059669] shrink-0" />
+                  <div>
+                    <span className="font-bold">Welcome back, {linkedStudent.studentFirstName}!</span>{' '}
+                    <span className="text-emerald-800">
+                      ({linkedStudent.classSection}) · Code{' '}
+                      <strong className="font-mono-tabular">{linkedStudent.code}</strong>
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSelectGrade(linkedStudent.gradeLevel)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#047857] whitespace-nowrap shrink-0"
+                  >
+                    <span>Open {getGradeConfig(linkedStudent.gradeLevel).label}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCode((prev) => !prev);
+                      setCodeInput('');
+                      setCodeError('');
+                    }}
+                    className="rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60 whitespace-nowrap shrink-0"
+                  >
+                    Switch Student
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearLinkedStudentCode();
+                      setEditingCode(false);
+                      setCodeError('');
+                    }}
+                    title="Unlink code on this machine"
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Clear</span>
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
             {editingCode && (
               <form
@@ -411,7 +519,13 @@ export function ParentPortalView({
                 </div>
 
                 <div className={`mt-6 inline-flex items-center gap-1.5 text-xs font-semibold ${theme.ctaText}`}>
-                  <span>{linkedStudent ? `Start ${cfg.label}` : `Select ${cfg.label} · Enter Code`}</span>
+                  <span>
+                    {linkedStudent?.isTeacherPreview
+                      ? `Preview ${cfg.label}`
+                      : linkedStudent
+                      ? `Start ${cfg.label}`
+                      : `Select ${cfg.label} · Enter Code`}
+                  </span>
                   <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                 </div>
               </button>
@@ -461,8 +575,8 @@ export function ParentPortalView({
               </div>
 
               <p className="text-xs leading-relaxed text-slate-600">
-                Type the simple entry code from your teacher handout slip to unlock{' '}
-                {getGradeConfig(pendingEntryGrade).label} and save your practice progress on this device.
+                Type the entry code from your teacher handout slip (or a Teacher Check Code) to unlock{' '}
+                {getGradeConfig(pendingEntryGrade).label} on this device.
               </p>
 
               <div className="space-y-2">
@@ -478,7 +592,7 @@ export function ParentPortalView({
                     setCodeInput(normalizeStudentCode(e.target.value));
                     if (codeError) setCodeError('');
                   }}
-                  placeholder="e.g. K7M"
+                  placeholder="e.g. K7M or TCH7K2M"
                   maxLength={16}
                   className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-white px-4 font-mono-tabular text-lg font-bold tracking-widest text-slate-900 uppercase placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-slate-400 focus:border-[#0284C7] focus:outline-none"
                 />
@@ -633,6 +747,41 @@ export function ParentPortalView({
           </div>
           {codeError && <div className="w-full text-xs font-medium text-red-700">{codeError}</div>}
         </form>
+      ) : linkedStudent.isTeacherPreview ? (
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs text-indigo-950">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-[#4F46E5] shrink-0" />
+            <span>
+              <strong>Teacher Preview Mode</strong> ({linkedStudent.studentFirstName}) · Check Code{' '}
+              <strong className="font-mono-tabular">{linkedStudent.code}</strong> · Not added to leaderboard or student stats
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setEditingCode(true);
+                setCodeInput('');
+                setCodeError('');
+              }}
+              className="rounded-md border border-indigo-300 bg-white px-2.5 py-1 font-semibold text-indigo-900 hover:bg-indigo-100/60 whitespace-nowrap shrink-0"
+            >
+              Change Code
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearLinkedStudentCode();
+                setEditingCode(false);
+                setCodeError('');
+                onSelectGrade(null);
+              }}
+              className="rounded-md border border-indigo-200 bg-white px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              Exit Check
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-950">
           <div className="flex items-center gap-2">
@@ -679,6 +828,81 @@ export function ParentPortalView({
         </div>
       )}
 
+      {linkedWeakStrandIds.length > 0 && linkedStudent && !linkedStudent.isTeacherPreview && (
+        <div className="no-print rounded-xl border border-amber-200 bg-amber-50 px-4 py-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs text-amber-950">
+              <Sparkles className="mt-0.5 h-4 w-4 text-[#D97706] shrink-0" />
+              <div>
+                <div className="font-bold">
+                  Personalized Weak-Topic Focus ({linkedStudent.studentFirstName})
+                </div>
+                <div className="text-amber-900">
+                  Connected to your Pre-Test results — priority topics are highlighted first in Practice Games and Worksheets.
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPriorityFocusEnabled(true);
+                  setSelectedStrandFilter('all');
+                }}
+                className={`min-h-[32px] rounded-lg border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  selectedStrandFilter === 'all' && priorityFocusEnabled
+                    ? 'border-[#D97706] bg-[#D97706] text-white'
+                    : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100/70'
+                }`}
+              >
+                Priority Focus ({linkedWeakStrandIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPriorityFocusEnabled(false);
+                  setSelectedStrandFilter('all');
+                }}
+                className={`min-h-[32px] rounded-lg border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  selectedStrandFilter === 'all' && !priorityFocusEnabled
+                    ? 'border-[#1E3A6D] bg-[#1E3A6D] text-white'
+                    : 'border-amber-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                All Topics ({strands.length})
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {linkedWeakStrandIds.map((strandId, idx) => {
+              const info = strands.find((s) => s.id === strandId);
+              if (!info) return null;
+              const isSelected = selectedStrandFilter === strandId;
+              return (
+                <button
+                  key={`weak-focus-chip-${strandId}`}
+                  type="button"
+                  onClick={() => {
+                    setPriorityFocusEnabled(true);
+                    setSelectedStrandFilter(isSelected ? 'all' : strandId);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    isSelected
+                      ? 'border-[#B45309] bg-[#B45309] text-white'
+                      : 'border-amber-300 bg-white text-amber-950 hover:bg-amber-100/70'
+                  }`}
+                >
+                  <span className="font-mono-tabular">#{idx + 1}</span>
+                  <span>{info.shortTitle}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {showGradeBadges && <StemBadgesShelf stars={stars} compact />}
 
       {/* PAGE 1: WORKSHEETS */}
@@ -686,6 +910,7 @@ export function ParentPortalView({
         <GroupedTopicWorksheets
           gradeLevel={gradeLevel}
           selectedStrandId={selectedStrandFilter}
+          weakStrandIds={linkedWeakStrandIds}
           onSelectStrand={(strandId) => setSelectedStrandFilter(strandId)}
           onOpenNotesForStrand={(strandId) => {
             setSelectedStrandFilter(strandId);
@@ -704,7 +929,8 @@ export function ParentPortalView({
           questions={questions}
           strands={strands}
           effectiveStrandFilter={effectivePracticeFilter}
-          weakStrandSet={EMPTY_WEAK_STRANDS}
+          weakStrandSet={weakStrandSet}
+          weakStrandIds={linkedWeakStrandIds}
           hideHeader={true}
         />
       )}
@@ -714,8 +940,20 @@ export function ParentPortalView({
         <RevisionGuideView
           gradeLevel={gradeLevel}
           onChangeGradeLevel={(g) => onSelectGrade(g)}
-          selectedStrandFilter={selectedStrandFilter}
-          onChangeStrandFilter={setSelectedStrandFilter}
+          externalWeakStrandIds={linkedWeakStrandIds}
+          selectedStrandFilter={
+            selectedStrandFilter === 'all' && priorityFocusEnabled && linkedWeakStrandIds.length > 0
+              ? 'weak_only'
+              : selectedStrandFilter
+          }
+          onChangeStrandFilter={(nextFilter) => {
+            if (nextFilter === 'all') {
+              setPriorityFocusEnabled(false);
+            } else if (nextFilter === 'weak_only') {
+              setPriorityFocusEnabled(true);
+            }
+            setSelectedStrandFilter(nextFilter);
+          }}
           checkedChecklistIds={checkedChecklistIds}
           onToggleChecklistItem={handleToggleChecklistItem}
           isParentMode={true}
