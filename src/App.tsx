@@ -424,8 +424,6 @@ function AppShell() {
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
-          <BrowserVoiceBar />
-
           <ParentPortalView
             selectedGrade={parentSelectedGrade}
             onSelectGrade={(grade) => {
@@ -438,6 +436,8 @@ function AppShell() {
             activePage={parentPage}
             onChangePage={setParentPage}
           />
+
+          <BrowserVoiceBar className="mt-6" />
         </main>
 
         <footer className="no-print border-t border-slate-200 bg-white px-4 py-4 text-center text-xs text-slate-500">

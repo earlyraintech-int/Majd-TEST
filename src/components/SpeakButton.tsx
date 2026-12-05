@@ -83,7 +83,7 @@ export function SpeakButton({
   );
 }
 
-export function BrowserVoiceBar() {
+export function BrowserVoiceBar({ className = 'mb-6' }: { className?: string } = {}) {
   const {
     supported,
     isSpeaking,
@@ -113,7 +113,7 @@ export function BrowserVoiceBar() {
   return (
     <div
       data-speech-ignore="true"
-      className="no-print mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5"
+      className={`no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5 ${className}`}
     >
       <div className="flex flex-wrap items-center gap-2.5">
         <span className="text-xs font-semibold text-slate-600">Voice Reader</span>

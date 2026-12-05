@@ -96,16 +96,6 @@ export function InteractivePracticeDeck({
     return rankMap;
   }, [weakStrandIds]);
 
-  const orderedWeakStrands = useMemo(() => {
-    const byId = new Map(strands.map((s) => [s.id, s]));
-    if (weakStrandIds.length > 0) {
-      return weakStrandIds
-        .map((id) => byId.get(id))
-        .filter((s): s is StrandInfo => Boolean(s));
-    }
-    return strands.filter((s) => weakStrandSet.has(s.id));
-  }, [strands, weakStrandIds, weakStrandSet]);
-
   useEffect(() => {
     if (!supportsStemLab && mode === 'stemlab') {
       setMode('flashcards');
@@ -907,21 +897,6 @@ export function InteractivePracticeDeck({
         </div>
       </div>
 
-      {orderedWeakStrands.length > 0 && effectiveStrandFilter === 'weak_only' && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[#D97706] shrink-0" />
-            <span>
-              <strong>Weak-Topic Focus Active:</strong> Practicing{' '}
-              {orderedWeakStrands.map((s, idx) => `${idx + 1}. ${s.shortTitle}`).join(' · ')} first from your Pre-Test.
-            </span>
-          </div>
-          <span className="font-mono-tabular font-semibold text-amber-800">
-            {activeVocabulary.length} terms · {activeQuestions.length} core questions
-          </span>
-        </div>
-      )}
-
       {/* ================================================================= */}
       {/* MODE 1: PICTORIAL FLIP-CARD VOCABULARY STUDIO                     */}
       {/* ================================================================= */}
@@ -1084,7 +1059,7 @@ export function InteractivePracticeDeck({
               </div>
 
               <span className="text-[11px] font-medium text-slate-500">
-                Change reading speed or browser voice in the Voice Reader bar above
+                Change reading speed or browser voice in the Voice Reader bar {hideHeader ? 'below' : 'above'}
               </span>
             </div>
           ) : (

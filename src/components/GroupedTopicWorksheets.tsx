@@ -6,7 +6,6 @@ import {
   EyeOff,
   FileText,
   RotateCcw,
-  Sparkles,
   Star,
   XCircle,
 } from 'lucide-react';
@@ -275,21 +274,6 @@ export function GroupedTopicWorksheets({
       <article className="worksheet-sheet print-worksheet-sheet rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-8">
         {/* Worksheet Title Header */}
         <header className="border-b border-slate-200 pb-6 space-y-4">
-          {(() => {
-            const activePriorityIdx = weakRankMap.get(activeStrand.id);
-            if (activePriorityIdx === undefined) return null;
-            return (
-              <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-950">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-[#D97706] shrink-0" />
-                  <span>
-                    <strong>Priority Topic #{activePriorityIdx + 1} from Your Pre-Test:</strong> Practice{' '}
-                    <strong>{activeStrand.shortTitle}</strong> first to boost your score.
-                  </span>
-                </div>
-              </div>
-            );
-          })()}
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="space-y-1">
               <div className="text-xs font-medium text-slate-500">

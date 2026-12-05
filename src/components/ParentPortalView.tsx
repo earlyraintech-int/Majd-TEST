@@ -699,7 +699,135 @@ export function ParentPortalView({
         </div>
       </div>
 
-      {/* Compact Student Entry Code Bar inside Selected Grade */}
+      {showGradeBadges && <StemBadgesShelf stars={stars} compact />}
+
+      {/* PAGE 1: WORKSHEETS */}
+      {activePage === 'worksheets' && (
+        <GroupedTopicWorksheets
+          gradeLevel={gradeLevel}
+          selectedStrandId={selectedStrandFilter}
+          weakStrandIds={linkedWeakStrandIds}
+          onSelectStrand={(strandId) => setSelectedStrandFilter(strandId)}
+          onOpenNotesForStrand={(strandId) => {
+            setSelectedStrandFilter(strandId);
+            setRevisionTabRequest((prev) => ({ tab: 'notes', nonce: prev.nonce + 1 }));
+            onChangePage('notes');
+          }}
+        />
+      )}
+
+      {/* PAGE 1: PRACTICE GAMES */}
+      {activePage === 'practice' && (
+        <InteractivePracticeDeck
+          gradeLevel={gradeLevel}
+          gradeLabel={gradeConfig.label}
+          vocabulary={vocabulary}
+          questions={questions}
+          strands={strands}
+          effectiveStrandFilter={effectivePracticeFilter}
+          weakStrandSet={weakStrandSet}
+          weakStrandIds={linkedWeakStrandIds}
+          hideHeader={true}
+        />
+      )}
+
+      {/* PAGE 3: REVISION NOTES (Summary Notes, Vocabulary, Checklist) */}
+      {activePage === 'notes' && (
+        <RevisionGuideView
+          gradeLevel={gradeLevel}
+          onChangeGradeLevel={(g) => onSelectGrade(g)}
+          externalWeakStrandIds={linkedWeakStrandIds}
+          selectedStrandFilter={
+            selectedStrandFilter === 'all' && priorityFocusEnabled && linkedWeakStrandIds.length > 0
+              ? 'weak_only'
+              : selectedStrandFilter
+          }
+          onChangeStrandFilter={(nextFilter) => {
+            if (nextFilter === 'all') {
+              setPriorityFocusEnabled(false);
+            } else if (nextFilter === 'weak_only') {
+              setPriorityFocusEnabled(true);
+            }
+            setSelectedStrandFilter(nextFilter);
+          }}
+          checkedChecklistIds={checkedChecklistIds}
+          onToggleChecklistItem={handleToggleChecklistItem}
+          isParentMode={true}
+          externalTabRequest={revisionTabRequest}
+        />
+      )}
+
+      {linkedWeakStrandIds.length > 0 && linkedStudent && !linkedStudent.isTeacherPreview && (
+        <div className="no-print rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-amber-950">
+              <Sparkles className="h-4 w-4 text-[#D97706] shrink-0" />
+              <span className="font-bold">
+                Weak-Topic Focus ({linkedStudent.studentFirstName})
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPriorityFocusEnabled(true);
+                  setSelectedStrandFilter('all');
+                }}
+                className={`min-h-[32px] rounded-lg border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  selectedStrandFilter === 'all' && priorityFocusEnabled
+                    ? 'border-[#D97706] bg-[#D97706] text-white'
+                    : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100/70'
+                }`}
+              >
+                Priority Focus ({linkedWeakStrandIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPriorityFocusEnabled(false);
+                  setSelectedStrandFilter('all');
+                }}
+                className={`min-h-[32px] rounded-lg border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  selectedStrandFilter === 'all' && !priorityFocusEnabled
+                    ? 'border-[#1E3A6D] bg-[#1E3A6D] text-white'
+                    : 'border-amber-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                All Topics ({strands.length})
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {linkedWeakStrandIds.map((strandId, idx) => {
+              const info = strands.find((s) => s.id === strandId);
+              if (!info) return null;
+              const isSelected = selectedStrandFilter === strandId;
+              return (
+                <button
+                  key={`weak-focus-chip-${strandId}`}
+                  type="button"
+                  onClick={() => {
+                    setPriorityFocusEnabled(true);
+                    setSelectedStrandFilter(isSelected ? 'all' : strandId);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    isSelected
+                      ? 'border-[#B45309] bg-[#B45309] text-white'
+                      : 'border-amber-300 bg-white text-amber-950 hover:bg-amber-100/70'
+                  }`}
+                >
+                  <span className="font-mono-tabular">#{idx + 1}</span>
+                  <span>{info.shortTitle}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Compact Student Entry Code / Signed-In Bar below Games & Worksheets */}
       {!linkedStudent || editingCode ? (
         <form
           onSubmit={handleLinkStudentCode}
@@ -826,139 +954,6 @@ export function ParentPortalView({
             </button>
           </div>
         </div>
-      )}
-
-      {linkedWeakStrandIds.length > 0 && linkedStudent && !linkedStudent.isTeacherPreview && (
-        <div className="no-print rounded-xl border border-amber-200 bg-amber-50 px-4 py-3.5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5 text-xs text-amber-950">
-              <Sparkles className="mt-0.5 h-4 w-4 text-[#D97706] shrink-0" />
-              <div>
-                <div className="font-bold">
-                  Personalized Weak-Topic Focus ({linkedStudent.studentFirstName})
-                </div>
-                <div className="text-amber-900">
-                  Connected to your Pre-Test results — priority topics are highlighted first in Practice Games and Worksheets.
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPriorityFocusEnabled(true);
-                  setSelectedStrandFilter('all');
-                }}
-                className={`min-h-[32px] rounded-lg border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  selectedStrandFilter === 'all' && priorityFocusEnabled
-                    ? 'border-[#D97706] bg-[#D97706] text-white'
-                    : 'border-amber-300 bg-white text-amber-900 hover:bg-amber-100/70'
-                }`}
-              >
-                Priority Focus ({linkedWeakStrandIds.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPriorityFocusEnabled(false);
-                  setSelectedStrandFilter('all');
-                }}
-                className={`min-h-[32px] rounded-lg border px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  selectedStrandFilter === 'all' && !priorityFocusEnabled
-                    ? 'border-[#1E3A6D] bg-[#1E3A6D] text-white'
-                    : 'border-amber-300 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                All Topics ({strands.length})
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {linkedWeakStrandIds.map((strandId, idx) => {
-              const info = strands.find((s) => s.id === strandId);
-              if (!info) return null;
-              const isSelected = selectedStrandFilter === strandId;
-              return (
-                <button
-                  key={`weak-focus-chip-${strandId}`}
-                  type="button"
-                  onClick={() => {
-                    setPriorityFocusEnabled(true);
-                    setSelectedStrandFilter(isSelected ? 'all' : strandId);
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    isSelected
-                      ? 'border-[#B45309] bg-[#B45309] text-white'
-                      : 'border-amber-300 bg-white text-amber-950 hover:bg-amber-100/70'
-                  }`}
-                >
-                  <span className="font-mono-tabular">#{idx + 1}</span>
-                  <span>{info.shortTitle}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {showGradeBadges && <StemBadgesShelf stars={stars} compact />}
-
-      {/* PAGE 1: WORKSHEETS */}
-      {activePage === 'worksheets' && (
-        <GroupedTopicWorksheets
-          gradeLevel={gradeLevel}
-          selectedStrandId={selectedStrandFilter}
-          weakStrandIds={linkedWeakStrandIds}
-          onSelectStrand={(strandId) => setSelectedStrandFilter(strandId)}
-          onOpenNotesForStrand={(strandId) => {
-            setSelectedStrandFilter(strandId);
-            setRevisionTabRequest((prev) => ({ tab: 'notes', nonce: prev.nonce + 1 }));
-            onChangePage('notes');
-          }}
-        />
-      )}
-
-      {/* PAGE 1: PRACTICE GAMES */}
-      {activePage === 'practice' && (
-        <InteractivePracticeDeck
-          gradeLevel={gradeLevel}
-          gradeLabel={gradeConfig.label}
-          vocabulary={vocabulary}
-          questions={questions}
-          strands={strands}
-          effectiveStrandFilter={effectivePracticeFilter}
-          weakStrandSet={weakStrandSet}
-          weakStrandIds={linkedWeakStrandIds}
-          hideHeader={true}
-        />
-      )}
-
-      {/* PAGE 3: REVISION NOTES (Summary Notes, Vocabulary, Checklist) */}
-      {activePage === 'notes' && (
-        <RevisionGuideView
-          gradeLevel={gradeLevel}
-          onChangeGradeLevel={(g) => onSelectGrade(g)}
-          externalWeakStrandIds={linkedWeakStrandIds}
-          selectedStrandFilter={
-            selectedStrandFilter === 'all' && priorityFocusEnabled && linkedWeakStrandIds.length > 0
-              ? 'weak_only'
-              : selectedStrandFilter
-          }
-          onChangeStrandFilter={(nextFilter) => {
-            if (nextFilter === 'all') {
-              setPriorityFocusEnabled(false);
-            } else if (nextFilter === 'weak_only') {
-              setPriorityFocusEnabled(true);
-            }
-            setSelectedStrandFilter(nextFilter);
-          }}
-          checkedChecklistIds={checkedChecklistIds}
-          onToggleChecklistItem={handleToggleChecklistItem}
-          isParentMode={true}
-          externalTabRequest={revisionTabRequest}
-        />
       )}
     </section>
   );
