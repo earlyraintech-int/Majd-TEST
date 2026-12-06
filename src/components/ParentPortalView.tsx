@@ -881,7 +881,7 @@ export function ParentPortalView({
             <ShieldCheck className="h-4 w-4 text-[#4F46E5] shrink-0" />
             <span>
               <strong>Teacher Preview Mode</strong> ({linkedStudent.studentFirstName}) · Check Code{' '}
-              <strong className="font-mono-tabular">{linkedStudent.code}</strong> · Not added to leaderboard or student stats
+              <strong className="font-mono-tabular">{linkedStudent.code}</strong>
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
