@@ -198,24 +198,15 @@ export function PortalSpotlightModal({
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-bold uppercase tracking-wide text-[#1E3A6D]">
-                  Top 3 Overall
-                </div>
-                <span className="text-[11px] font-medium text-slate-500">Across all grades &amp; classes</span>
-              </div>
-
-              <div className="space-y-2.5">
-                {leaders.map((entry, idx) => (
-                  <LeaderRow
-                    key={entry.studentId}
-                    entry={entry}
-                    index={idx}
-                    isCurrentStudent={Boolean(currentStudentId && currentStudentId === entry.studentId)}
-                  />
-                ))}
-              </div>
+            <div className="space-y-2.5">
+              {leaders.map((entry, idx) => (
+                <LeaderRow
+                  key={entry.studentId}
+                  entry={entry}
+                  index={idx}
+                  isCurrentStudent={Boolean(currentStudentId && currentStudentId === entry.studentId)}
+                />
+              ))}
             </div>
           )}
         </div>
