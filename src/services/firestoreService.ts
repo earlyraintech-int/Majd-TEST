@@ -34,6 +34,7 @@ import {
   generateTeacherCheckCode,
   isValidStudentCodeFormat,
   normalizeStudentCode,
+  notifyPortalSpotlightUpdated,
   sanitizeWeakStrandIds,
 } from './studentCodeService';
 
@@ -135,6 +136,8 @@ function parseStudentCodeDoc(codeId: string, data: Record<string, unknown>): Stu
 
 let lastSyncedSpotlightSignature = '';
 let spotlightSyncInFlight = false;
+let queuedSpotlightCodes: StudentCodeStats[] | null = null;
+let activeSpotlightPromise: Promise<void> | null = null;
 
 function toSpotlightEntry(stats: StudentCodeStats): PortalSpotlightEntry | null {
   const studentId = stats.studentId.trim();
@@ -174,74 +177,123 @@ function toSpotlightEntry(stats: StudentCodeStats): PortalSpotlightEntry | null 
   };
 }
 
+function compareSpotlightLeaders(a: PortalSpotlightEntry, b: PortalSpotlightEntry): number {
+  if (b.usageScore !== a.usageScore) return b.usageScore - a.usageScore;
+  if (b.totalActivities !== a.totalActivities) return b.totalActivities - a.totalActivities;
+  if (b.starsEarned !== a.starsEarned) return b.starsEarned - a.starsEarned;
+  if (b.portalVisits !== a.portalVisits) return b.portalVisits - a.portalVisits;
+  return b.lastActivityAt.localeCompare(a.lastActivityAt);
+}
+
 async function syncPortalSpotlightFromCodes(codes: Iterable<StudentCodeStats>): Promise<void> {
-  if (spotlightSyncInFlight) return;
-  const entries: PortalSpotlightEntry[] = [];
-  let totalTrackedStudents = 0;
-
-  for (const codeStats of codes) {
-    if (!codeStats.active) continue;
-    const entry = toSpotlightEntry(codeStats);
-    if (!entry) continue;
-    totalTrackedStudents += 1;
-    if (entry.usageScore > 0 || entry.portalVisits > 0 || entry.totalActivities > 0 || entry.starsEarned > 0) {
-      entries.push(entry);
+  const snapshotCodes = Array.from(codes);
+  if (spotlightSyncInFlight) {
+    queuedSpotlightCodes = snapshotCodes;
+    if (activeSpotlightPromise) {
+      await activeSpotlightPromise;
     }
-  }
-
-  const leaders = [...entries]
-    .sort((a, b) => {
-      if (b.usageScore !== a.usageScore) return b.usageScore - a.usageScore;
-      if (b.totalActivities !== a.totalActivities) return b.totalActivities - a.totalActivities;
-      if (b.starsEarned !== a.starsEarned) return b.starsEarned - a.starsEarned;
-      if (b.portalVisits !== a.portalVisits) return b.portalVisits - a.portalVisits;
-      return b.lastActivityAt.localeCompare(a.lastActivityAt);
-    })
-    .slice(0, 3);
-
-  const recentVisitors = entries
-    .filter((entry) => entry.portalVisits > 0)
-    .sort((a, b) => {
-      const timeCmp = b.lastActivityAt.localeCompare(a.lastActivityAt);
-      if (timeCmp !== 0) return timeCmp;
-      if (b.portalVisits !== a.portalVisits) return b.portalVisits - a.portalVisits;
-      return b.usageScore - a.usageScore;
-    })
-    .slice(0, 8);
-
-  const clampedTotal = Math.max(0, Math.min(5000, totalTrackedStudents));
-  const signature = JSON.stringify({ totalTrackedStudents: clampedTotal, leaders, recentVisitors });
-  if (signature === lastSyncedSpotlightSignature) {
     return;
   }
 
-  spotlightSyncInFlight = true;
-  const spotlightRef = doc(db, 'portalSpotlight', 'topLearners');
-  try {
-    const existingSnap = await getDoc(spotlightRef);
-    if (existingSnap.exists() && existingSnap.data()?.createdAt) {
-      await updateDoc(spotlightRef, {
-        active: true,
-        totalTrackedStudents: clampedTotal,
-        leaders,
-        recentVisitors,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(spotlightRef, {
-        active: true,
-        totalTrackedStudents: clampedTotal,
-        leaders,
-        recentVisitors,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+  const runSync = async (batchCodes: StudentCodeStats[]): Promise<void> => {
+    const byStudentId = new Map<string, PortalSpotlightEntry>();
+    let totalTrackedStudents = 0;
+
+    for (const codeStats of batchCodes) {
+      if (!codeStats.active) continue;
+      const entry = toSpotlightEntry(codeStats);
+      if (!entry) continue;
+      const existingEntry = byStudentId.get(entry.studentId);
+      if (!existingEntry) {
+        totalTrackedStudents += 1;
+        byStudentId.set(entry.studentId, entry);
+      } else if (compareSpotlightLeaders(entry, existingEntry) < 0) {
+        byStudentId.set(entry.studentId, entry);
+      }
     }
-    lastSyncedSpotlightSignature = signature;
+
+    const entries = Array.from(byStudentId.values()).filter(
+      (entry) => entry.usageScore > 0 || entry.portalVisits > 0 || entry.totalActivities > 0 || entry.starsEarned > 0,
+    );
+
+    const leaders = [...entries].sort(compareSpotlightLeaders).slice(0, 3);
+
+    const recentVisitors = entries
+      .filter((entry) => entry.portalVisits > 0)
+      .sort((a, b) => {
+        const timeCmp = b.lastActivityAt.localeCompare(a.lastActivityAt);
+        if (timeCmp !== 0) return timeCmp;
+        if (b.portalVisits !== a.portalVisits) return b.portalVisits - a.portalVisits;
+        return b.usageScore - a.usageScore;
+      })
+      .slice(0, 8);
+
+    const clampedTotal = Math.max(0, Math.min(5000, totalTrackedStudents));
+    notifyPortalSpotlightUpdated({
+      active: true,
+      totalTrackedStudents: clampedTotal,
+      leaders,
+      recentVisitors,
+    });
+
+    const signature = JSON.stringify({ totalTrackedStudents: clampedTotal, leaders, recentVisitors });
+    if (signature === lastSyncedSpotlightSignature) {
+      return;
+    }
+
+    const spotlightRef = doc(db, 'portalSpotlight', 'topLearners');
+    try {
+      const existingSnap = await getDoc(spotlightRef);
+      if (existingSnap.exists() && existingSnap.data()?.createdAt) {
+        await updateDoc(spotlightRef, {
+          active: true,
+          totalTrackedStudents: clampedTotal,
+          leaders,
+          recentVisitors,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(spotlightRef, {
+          active: true,
+          totalTrackedStudents: clampedTotal,
+          leaders,
+          recentVisitors,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      lastSyncedSpotlightSignature = signature;
+    } catch (err) {
+      console.warn('Unable to sync portal spotlight:', err);
+    }
+  };
+
+  spotlightSyncInFlight = true;
+  activeSpotlightPromise = (async () => {
+    try {
+      await runSync(snapshotCodes);
+      while (queuedSpotlightCodes) {
+        const nextBatch = queuedSpotlightCodes;
+        queuedSpotlightCodes = null;
+        await runSync(nextBatch);
+      }
+    } finally {
+      spotlightSyncInFlight = false;
+      activeSpotlightPromise = null;
+    }
+  })();
+
+  await activeSpotlightPromise;
+}
+
+async function syncAllPortalSpotlightFromFirestore(): Promise<void> {
+  try {
+    const codesSnap = await getDocs(collection(db, 'studentCodes'));
+    const allCodes = codesSnap.docs.map((d) => parseStudentCodeDoc(d.id, d.data()));
+    lastSyncedSpotlightSignature = '';
+    await syncPortalSpotlightFromCodes(allCodes);
   } catch (err) {
-    console.warn('Unable to sync portal spotlight:', err);
-  } finally {
-    spotlightSyncInFlight = false;
+    console.warn('Unable to refresh portal spotlight:', err);
   }
 }
 
@@ -857,6 +909,123 @@ export async function syncWeakStrandIdsToCodesInFirestore(
   }
 
   return syncedCount;
+}
+
+export async function updateStudentStarsInFirestore(params: {
+  uid: string;
+  isAdmin: boolean;
+  student: StudentRecord;
+  starsEarned: number;
+  existingCodes?: Set<string>;
+  skipSpotlightSync?: boolean;
+}): Promise<number> {
+  const { uid, isAdmin, student, starsEarned, existingCodes, skipSpotlightSync = false } = params;
+  const safeStars = Math.max(0, Math.min(100000, Math.round(Number.isFinite(starsEarned) ? starsEarned : 0)));
+
+  let resolvedCode = student.portalStats?.code ?? student.studentCode;
+  if (!resolvedCode || !isValidStudentCodeFormat(resolvedCode) || !student.portalStats) {
+    resolvedCode = await assignStudentCodeInFirestore({
+      uid,
+      isAdmin,
+      student,
+      requestedCode: resolvedCode && isValidStudentCodeFormat(resolvedCode) ? resolvedCode : undefined,
+      existingCodes,
+    });
+    if (existingCodes) {
+      existingCodes.add(resolvedCode);
+    }
+  }
+
+  const codePath = `studentCodes/${resolvedCode}`;
+  try {
+    await updateDoc(doc(db, 'studentCodes', resolvedCode), {
+      active: true,
+      starsEarned: safeStars,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, codePath);
+  }
+
+  if (isAdmin && !skipSpotlightSync) {
+    await syncAllPortalSpotlightFromFirestore();
+  }
+
+  return safeStars;
+}
+
+export interface BulkStarUpdateEntry {
+  student?: StudentRecord;
+  newStudentName?: string;
+  classSection?: string;
+  starsEarned: number;
+}
+
+export async function bulkUpdateStudentStarsInFirestore(params: {
+  uid: string;
+  isAdmin: boolean;
+  gradeLevel: GradeLevel;
+  entries: BulkStarUpdateEntry[];
+  existingCodes?: Set<string>;
+}): Promise<number> {
+  const { uid, isAdmin, gradeLevel, entries, existingCodes } = params;
+  const usedCodes = new Set(existingCodes ?? []);
+  let updatedCount = 0;
+
+  for (const entry of entries) {
+    const safeStars = Math.max(
+      0,
+      Math.min(100000, Math.round(Number.isFinite(entry.starsEarned) ? entry.starsEarned : 0)),
+    );
+
+    let targetStudent = entry.student;
+    if (!targetStudent && entry.newStudentName) {
+      const safeSection = sanitizeSection(entry.classSection ?? '', gradeLevel);
+      const customId = `stu-${Date.now()}-${updatedCount}-${Math.random().toString(36).slice(2, 6)}`;
+      targetStudent = await createStudentInFirestore(uid, entry.newStudentName, gradeLevel, safeSection, customId);
+      if (targetStudent.studentCode) {
+        usedCodes.add(targetStudent.studentCode);
+      }
+      targetStudent = {
+        ...targetStudent,
+        portalStats: {
+          code: targetStudent.studentCode ?? '',
+          studentId: targetStudent.id,
+          ownerUid: uid,
+          studentFirstName: extractStudentFirstName(targetStudent.name),
+          gradeLevel,
+          classSection: safeSection,
+          active: true,
+          starsEarned: 0,
+          portalVisits: 0,
+          gamesCompleted: 0,
+          worksheetsCompleted: 0,
+          notesViewed: 0,
+          flashcardsReviewed: 0,
+          lastActivityLabel: '',
+          lastActivityAt: '',
+        },
+      };
+    }
+
+    if (!targetStudent) continue;
+
+    await updateStudentStarsInFirestore({
+      uid,
+      isAdmin,
+      student: targetStudent,
+      starsEarned: safeStars,
+      existingCodes: usedCodes,
+      skipSpotlightSync: true,
+    });
+    updatedCount += 1;
+  }
+
+  if (isAdmin && updatedCount > 0) {
+    await syncAllPortalSpotlightFromFirestore();
+  }
+
+  return updatedCount;
 }
 
 export async function updateChecklistInFirestore(studentId: string, checklistIds: string[]): Promise<void> {

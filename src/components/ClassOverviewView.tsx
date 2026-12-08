@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Download, KeyRound, Printer, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Download, KeyRound, Printer, RefreshCw, Search, Sparkles, Star, Trash2 } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
+import { BulkStarUpdateEntry } from '../services/firestoreService';
 import { normalizeStudentCode } from '../services/studentCodeService';
 import { GradeLevel, StudentRecord, TeacherPortalCodeRecord } from '../types/assessment';
 import {
@@ -23,10 +24,53 @@ interface ClassOverviewViewProps {
   onAssignStudentCode?: (studentId: string, requestedCode?: string) => Promise<string>;
   onGenerateMissingCodes?: () => Promise<number>;
   onSyncWeakTopics?: () => Promise<number>;
+  onUpdateStudentStars?: (studentId: string, starsEarned: number) => Promise<number>;
+  onBulkUpdateStars?: (entries: BulkStarUpdateEntry[]) => Promise<number>;
   teacherCodeRecord?: TeacherPortalCodeRecord | null;
   onSaveTeacherCode?: (requestedCode?: string) => Promise<void>;
   onToggleTeacherCodeActive?: (active: boolean) => Promise<void>;
   onOpenLearnerPortal?: () => void;
+}
+
+interface ParsedBulkStarRow {
+  rawLine: string;
+  name: string;
+  stars: number;
+  matchedStudent?: StudentRecord;
+  candidates: StudentRecord[];
+  isValid: boolean;
+}
+
+function matchStudentByName(
+  rawName: string,
+  gradeStudents: StudentRecord[],
+): { matchedStudent?: StudentRecord; candidates: StudentRecord[] } {
+  const normalized = rawName.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!normalized) return { candidates: [] };
+
+  const exactMatch = gradeStudents.find((s) => s.name.trim().toLowerCase().replace(/\s+/g, ' ') === normalized);
+  if (exactMatch) return { matchedStudent: exactMatch, candidates: [exactMatch] };
+
+  const prefixMatches = gradeStudents.filter((s) =>
+    s.name.trim().toLowerCase().replace(/\s+/g, ' ').startsWith(normalized),
+  );
+  if (prefixMatches.length === 1) return { matchedStudent: prefixMatches[0], candidates: prefixMatches };
+
+  const tokens = normalized.split(' ');
+  const tokenMatches = gradeStudents.filter((s) => {
+    const words = s.name.trim().toLowerCase().split(/\s+/);
+    return tokens.every((tok, idx) => (words[idx] ?? '').startsWith(tok));
+  });
+  if (tokenMatches.length === 1) return { matchedStudent: tokenMatches[0], candidates: tokenMatches };
+
+  const candidates =
+    prefixMatches.length > 0
+      ? prefixMatches
+      : tokenMatches.length > 0
+      ? tokenMatches
+      : gradeStudents.filter((s) => s.name.trim().toLowerCase().includes(normalized));
+
+  return { candidates };
 }
 
 export function ClassOverviewView({
@@ -39,11 +83,15 @@ export function ClassOverviewView({
   onAssignStudentCode,
   onGenerateMissingCodes,
   onSyncWeakTopics,
+  onUpdateStudentStars,
+  onBulkUpdateStars,
   teacherCodeRecord = null,
   onSaveTeacherCode,
   onToggleTeacherCodeActive,
   onOpenLearnerPortal,
 }: ClassOverviewViewProps) {
+  const gradeConfig = getGradeConfig(gradeLevel);
+
   const [sectionFilter, setSectionFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -57,7 +105,16 @@ export function ClassOverviewView({
   const [syncingWeakTopics, setSyncingWeakTopics] = useState(false);
   const [weakSyncStatus, setWeakSyncStatus] = useState('');
 
-  const gradeConfig = getGradeConfig(gradeLevel);
+  const [editingStarsId, setEditingStarsId] = useState<string | null>(null);
+  const [starsDraft, setStarsDraft] = useState('');
+  const [savingStarsId, setSavingStarsId] = useState<string | null>(null);
+  const [showBulkStarsPanel, setShowBulkStarsPanel] = useState(false);
+  const [bulkStarsText, setBulkStarsText] = useState('');
+  const [bulkStudentOverrides, setBulkStudentOverrides] = useState<Record<number, string>>({});
+  const [createMissingForBulkStars, setCreateMissingForBulkStars] = useState(true);
+  const [defaultBulkSection, setDefaultBulkSection] = useState<string>(gradeConfig.sections[0] ?? 'Grade 1A');
+  const [savingBulkStars, setSavingBulkStars] = useState(false);
+  const [bulkStarsStatus, setBulkStarsStatus] = useState('');
 
   useEffect(() => {
     setSectionFilter('all');
@@ -66,7 +123,48 @@ export function ClassOverviewView({
     setEditingCodeId(null);
     setCodeError('');
     setWeakSyncStatus('');
+    setEditingStarsId(null);
+    setStarsDraft('');
+    setShowBulkStarsPanel(false);
+    setBulkStarsText('');
+    setBulkStudentOverrides({});
+    setBulkStarsStatus('');
+    setDefaultBulkSection(getGradeConfig(gradeLevel).sections[0] ?? 'Grade 1A');
   }, [gradeLevel]);
+
+  const parsedBulkRows = useMemo<ParsedBulkStarRow[]>(() => {
+    const lines = bulkStarsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    return lines.map((rawLine, idx) => {
+      const cleaned = rawLine.replace(/[★⭐]+$/g, '').replace(/\bstars?\b$/i, '').trim();
+      const match = cleaned.match(/^(.+?)[\s,:\-–—]+(\d+)$/);
+      if (!match) {
+        return { rawLine, name: cleaned, stars: 0, candidates: [], isValid: false };
+      }
+      const name = match[1].trim();
+      const stars = Math.max(0, Math.min(100000, Number.parseInt(match[2], 10)));
+      const { matchedStudent: autoMatch, candidates } = matchStudentByName(name, students);
+      const overrideId = bulkStudentOverrides[idx];
+      const matchedStudent =
+        overrideId === '__new__'
+          ? undefined
+          : overrideId
+          ? students.find((s) => s.id === overrideId) ?? autoMatch
+          : autoMatch;
+      const validName = name.length >= 2 && name.length <= 80;
+      return {
+        rawLine,
+        name,
+        stars,
+        matchedStudent,
+        candidates,
+        isValid: validName && Number.isFinite(stars),
+      };
+    });
+  }, [bulkStarsText, students, bulkStudentOverrides]);
 
   const missingCodeCount = useMemo(
     () => students.filter((s) => !s.studentCode || !s.portalStats).length,
@@ -420,6 +518,25 @@ export function ClassOverviewView({
             </p>
           </div>
           <div className="no-print flex flex-wrap items-center gap-2">
+            {onBulkUpdateStars && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBulkStarsPanel((prev) => !prev);
+                  setCodeError('');
+                  setBulkStarsStatus('');
+                }}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  showBulkStarsPanel
+                    ? 'border-amber-400 bg-amber-100 text-amber-950'
+                    : 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                }`}
+              >
+                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                <span>Update Stars</span>
+              </button>
+            )}
+
             {onSyncWeakTopics && outdatedWeakSyncCount > 0 && (
               <button
                 type="button"
@@ -479,6 +596,221 @@ export function ClassOverviewView({
             )}
           </div>
         </div>
+
+        {showBulkStarsPanel && onBulkUpdateStars && (
+          <div className="no-print mt-4 rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Update {gradeConfig.label} Database Stars
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Enter one student per line (for example: <span className="font-mono-tabular font-semibold">Abdullah 146</span>). Updates database stars and syncs the Top Learners leaderboard.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBulkStarsPanel(false)}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+              >
+                Close
+              </button>
+            </div>
+
+            <textarea
+              rows={4}
+              value={bulkStarsText}
+              onChange={(e) => {
+                setBulkStarsText(e.target.value);
+                setBulkStudentOverrides({});
+                setBulkStarsStatus('');
+                setCodeError('');
+              }}
+              placeholder={'Abdullah 146\nObaida 118'}
+              aria-label="Bulk student stars input"
+              className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 font-mono-tabular text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A6D] focus:outline-none"
+            />
+
+            {parsedBulkRows.length > 0 && (
+              <div className="space-y-1.5 rounded-lg border border-amber-200 bg-white p-3">
+                <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                  Preview ({parsedBulkRows.length})
+                </div>
+                <div className="space-y-2">
+                  {parsedBulkRows.map((row, idx) => {
+                    const currentStars = row.matchedStudent?.portalStats?.starsEarned ?? 0;
+                    const overrideId = bulkStudentOverrides[idx];
+                    const hasAmbiguousCandidates = !row.matchedStudent && row.candidates.length > 1 && overrideId !== '__new__';
+                    const willApply =
+                      row.isValid &&
+                      (Boolean(row.matchedStudent) || (createMissingForBulkStars && !hasAmbiguousCandidates));
+                    const dropdownOptions = row.candidates.length > 0 ? row.candidates : students;
+
+                    return (
+                      <div
+                        key={`bulk-star-row-${idx}`}
+                        className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">{row.name || row.rawLine}</span>
+                          {row.matchedStudent ? (
+                            <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                              Matched · {row.matchedStudent.name} ({row.matchedStudent.classSection})
+                            </span>
+                          ) : row.isValid ? (
+                            <>
+                              {hasAmbiguousCandidates ? (
+                                <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                  Multiple matches — select student
+                                </span>
+                              ) : (
+                                <span
+                                  className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                                    createMissingForBulkStars
+                                      ? 'bg-sky-50 text-sky-800'
+                                      : 'bg-red-50 text-red-700'
+                                  }`}
+                                >
+                                  {createMissingForBulkStars
+                                    ? `New student → will add to ${defaultBulkSection}`
+                                    : `Not found in ${gradeConfig.label} roster`}
+                                </span>
+                              )}
+                              {dropdownOptions.length > 0 && (
+                                <select
+                                  aria-label={`Select student for ${row.name}`}
+                                  value={overrideId ?? ''}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setBulkStudentOverrides((prev) => {
+                                      const next = { ...prev };
+                                      if (!val) {
+                                        delete next[idx];
+                                      } else {
+                                        next[idx] = val;
+                                      }
+                                      return next;
+                                    });
+                                  }}
+                                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800"
+                                >
+                                  <option value="">
+                                    {hasAmbiguousCandidates ? 'Choose matching student...' : 'Or pick existing student...'}
+                                  </option>
+                                  {dropdownOptions.map((cand) => (
+                                    <option key={cand.id} value={cand.id}>
+                                      {cand.name} ({cand.classSection})
+                                    </option>
+                                  ))}
+                                  {createMissingForBulkStars && hasAmbiguousCandidates && (
+                                    <option value="__new__">Create new student in {defaultBulkSection}</option>
+                                  )}
+                                </select>
+                              )}
+                            </>
+                          ) : (
+                            <span className="rounded bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700">
+                              Use format: Name 146
+                            </span>
+                          )}
+                        </div>
+                        {row.isValid && (
+                          <div className="font-mono-tabular font-semibold text-amber-800">
+                            {row.matchedStudent ? `${currentStars}★ → ` : ''}
+                            {row.stars}★{!willApply ? ' (select or skipped)' : ''}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createMissingForBulkStars}
+                    onChange={(e) => setCreateMissingForBulkStars(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A6D]"
+                  />
+                  <span>Add unmatched students to:</span>
+                </label>
+                <select
+                  aria-label="Class section for new students"
+                  value={defaultBulkSection}
+                  disabled={!createMissingForBulkStars}
+                  onChange={(e) => setDefaultBulkSection(e.target.value)}
+                  className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-800 disabled:opacity-50"
+                >
+                  {gradeConfig.sections.map((sec) => (
+                    <option key={sec} value={sec}>
+                      {sec}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {(() => {
+                const readyEntries: BulkStarUpdateEntry[] = parsedBulkRows
+                  .filter((r, idx) => {
+                    const hasAmbiguous =
+                      !r.matchedStudent && r.candidates.length > 1 && bulkStudentOverrides[idx] !== '__new__';
+                    return r.isValid && (Boolean(r.matchedStudent) || (createMissingForBulkStars && !hasAmbiguous));
+                  })
+                  .map((r) =>
+                    r.matchedStudent
+                      ? { student: r.matchedStudent, starsEarned: r.stars }
+                      : {
+                          newStudentName: r.name,
+                          classSection: defaultBulkSection,
+                          starsEarned: r.stars,
+                        },
+                  );
+                return (
+                  <button
+                    type="button"
+                    disabled={savingBulkStars || readyEntries.length === 0}
+                    onClick={async () => {
+                      if (readyEntries.length === 0) return;
+                      setSavingBulkStars(true);
+                      setCodeError('');
+                      setBulkStarsStatus('');
+                      try {
+                        const savedCount = await onBulkUpdateStars(readyEntries);
+                        setBulkStarsStatus(
+                          `Saved database stars for ${savedCount} ${gradeConfig.label} ${savedCount === 1 ? 'student' : 'students'} and updated the Top Learners leaderboard.`,
+                        );
+                        setBulkStarsText('');
+                        setBulkStudentOverrides({});
+                      } catch (err) {
+                        setCodeError(err instanceof Error ? err.message : 'Unable to save database stars.');
+                      } finally {
+                        setSavingBulkStars(false);
+                      }
+                    }}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#1E3A6D] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#162C54] disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <Star className="h-3.5 w-3.5 fill-amber-300 text-amber-300" />
+                    <span>
+                      {savingBulkStars
+                        ? 'Saving Stars...'
+                        : `Save Database Stars (${readyEntries.length})`}
+                    </span>
+                  </button>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+
+        {bulkStarsStatus && (
+          <div className="no-print mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+            {bulkStarsStatus}
+          </div>
+        )}
 
         {weakSyncStatus && (
           <div className="no-print mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
@@ -578,7 +910,11 @@ export function ClassOverviewView({
                       stats.worksheetsCompleted +
                       stats.notesViewed
                     : 0;
-                  const hasPortalUse = Boolean(stats && (stats.portalVisits > 0 || totalActivities > 0));
+                  const hasPortalUse = Boolean(
+                    stats && (stats.portalVisits > 0 || totalActivities > 0 || stats.starsEarned > 0),
+                  );
+                  const isEditingStars = editingStarsId === student.id;
+                  const isSavingStars = savingStarsId === student.id;
 
                   return (
                     <tr
@@ -667,20 +1003,80 @@ export function ClassOverviewView({
                         )}
                       </td>
                       <td className="px-3 py-3 text-xs">
-                        {hasPortalUse && stats ? (
+                        {isEditingStars && onUpdateStudentStars ? (
+                          <div className="no-print flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100000}
+                              value={starsDraft}
+                              onChange={(e) => setStarsDraft(e.target.value)}
+                              aria-label={`Stars for ${student.name}`}
+                              className="w-20 rounded border border-slate-300 px-2 py-1 font-mono-tabular text-xs font-bold text-slate-900 focus:border-[#1E3A6D] focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={isSavingStars}
+                              onClick={async () => {
+                                const parsed = Number.parseInt(starsDraft, 10);
+                                if (!Number.isFinite(parsed) || parsed < 0) {
+                                  setCodeError('Please enter a valid non-negative star total.');
+                                  return;
+                                }
+                                setSavingStarsId(student.id);
+                                setCodeError('');
+                                try {
+                                  await onUpdateStudentStars(student.id, parsed);
+                                  setEditingStarsId(null);
+                                } catch (err) {
+                                  setCodeError(err instanceof Error ? err.message : 'Unable to save stars.');
+                                } finally {
+                                  setSavingStarsId(null);
+                                }
+                              }}
+                              className="rounded bg-[#1E3A6D] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#162C54] disabled:opacity-50"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingStarsId(null)}
+                              className="rounded px-1.5 py-1 text-[11px] text-slate-500 hover:text-slate-800"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
                           <div className="space-y-0.5">
-                            <div className="font-mono-tabular font-semibold text-emerald-800 whitespace-nowrap">
-                              {stats.portalVisits} {stats.portalVisits === 1 ? 'visit' : 'visits'} · {totalActivities}{' '}
-                              {totalActivities === 1 ? 'activity' : 'activities'} · {stats.starsEarned}★
+                            <div className="flex items-center gap-2 whitespace-nowrap">
+                              {hasPortalUse && stats ? (
+                                <span className="font-mono-tabular font-semibold text-emerald-800">
+                                  {stats.portalVisits} {stats.portalVisits === 1 ? 'visit' : 'visits'} · {totalActivities}{' '}
+                                  {totalActivities === 1 ? 'activity' : 'activities'} · {stats.starsEarned}★
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">Not used yet</span>
+                              )}
+                              {onUpdateStudentStars && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingStarsId(student.id);
+                                    setStarsDraft(String(stats?.starsEarned ?? 0));
+                                    setCodeError('');
+                                  }}
+                                  className="no-print text-[11px] font-medium text-amber-700 hover:underline"
+                                >
+                                  Edit ★
+                                </button>
+                              )}
                             </div>
-                            {stats.lastActivityLabel && (
+                            {hasPortalUse && stats?.lastActivityLabel && (
                               <div className="max-w-[180px] truncate text-[11px] text-slate-500">
                                 {stats.lastActivityLabel}
                               </div>
                             )}
                           </div>
-                        ) : (
-                          <span className="text-slate-400">Not used yet</span>
                         )}
                       </td>
                       <td className="px-3 py-3 text-right font-mono-tabular text-slate-700">

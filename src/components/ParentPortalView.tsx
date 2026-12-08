@@ -8,6 +8,7 @@ import {
   getLinkedStudentCode,
   normalizeStudentCode,
   subscribeActiveStudentCode,
+  subscribePortalSpotlightUpdated,
   trackNotesViewOncePerGrade,
   trackSessionPortalVisitIfLinked,
   verifyAndLinkStudentCode,
@@ -103,9 +104,23 @@ export function ParentPortalView({
     const unsubCode = subscribeActiveStudentCode(() => {
       setLinkedStudent(getLinkedStudentCode());
     });
+    const unsubSpotlight = subscribePortalSpotlightUpdated((freshSpotlight) => {
+      setSpotlightData((prev) => {
+        if (!prev) return freshSpotlight;
+        // Preserve any unsynced live local student boost if fetchPortalSpotlight already included it
+        const prevLeaders = prev.leaders ?? [];
+        const freshLeaders = freshSpotlight.leaders ?? [];
+        if (freshLeaders.length > 0 || prevLeaders.length === 0) {
+          return freshSpotlight;
+        }
+        return prev;
+      });
+      setLoadingSpotlight(false);
+    });
     return () => {
       cancelled = true;
       unsubCode();
+      unsubSpotlight();
     };
   }, []);
 

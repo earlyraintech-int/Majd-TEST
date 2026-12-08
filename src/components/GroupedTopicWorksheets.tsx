@@ -731,7 +731,7 @@ export function GroupedTopicWorksheets({
                 {quizCorrectCount > 0 && (
                   <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
                     <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
-                    <span>+{quizCorrectCount} Stars</span>
+                    <span>+25 Stars</span>
                   </span>
                 )}
               </span>
@@ -753,8 +753,9 @@ export function GroupedTopicWorksheets({
               type="button"
               onClick={() => {
                 if (!checkedQuiz) {
-                  if (quizCorrectCount > 0) {
-                    addKidStars(quizCorrectCount);
+                  const earnedStars = quizCorrectCount > 0 ? 25 : 0;
+                  if (earnedStars > 0) {
+                    addKidStars(earnedStars);
                     if (totalAutoCorrect === totalAutoGradable && totalAutoGradable > 0) {
                       playCelebrationFanfare();
                     } else {
@@ -768,7 +769,7 @@ export function GroupedTopicWorksheets({
                     activityType: 'worksheet',
                     summary: `Checked ${activeStrand.shortTitle} Worksheet (${quizCorrectCount}/${groupedQuestions.length})`,
                     gradeLevel,
-                    starsDelta: Math.min(100, quizCorrectCount),
+                    starsDelta: earnedStars,
                   });
                 }
                 setCheckedQuiz(true);

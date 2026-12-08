@@ -29,6 +29,8 @@ export interface LinkedStudentSession {
 
 type StudentCodeListener = () => void;
 const listeners = new Set<StudentCodeListener>();
+type SpotlightListener = (data: PortalSpotlightData) => void;
+const spotlightListeners = new Set<SpotlightListener>();
 
 function emitStudentCodeChange(): void {
   listeners.forEach((listener) => listener());
@@ -38,6 +40,17 @@ export function subscribeActiveStudentCode(listener: StudentCodeListener): () =>
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+  };
+}
+
+export function notifyPortalSpotlightUpdated(data: PortalSpotlightData): void {
+  spotlightListeners.forEach((listener) => listener(data));
+}
+
+export function subscribePortalSpotlightUpdated(listener: SpotlightListener): () => void {
+  spotlightListeners.add(listener);
+  return () => {
+    spotlightListeners.delete(listener);
   };
 }
 

@@ -12,8 +12,10 @@ import { SpeechProvider, useSpeech } from './context/SpeechContext';
 import { getGradeConfig } from './data/grades';
 import { auth, googleProvider } from './firebase';
 import {
+  BulkStarUpdateEntry,
   assignStudentCodeInFirestore,
   backfillMissingStudentCodesInFirestore,
+  bulkUpdateStudentStarsInFirestore,
   createOrUpdateTeacherPortalCode,
   createStudentInFirestore,
   deleteStudentFromFirestore,
@@ -25,6 +27,7 @@ import {
   syncWeakStrandIdsToCodesInFirestore,
   toggleTeacherPortalCodeActive,
   updateChecklistInFirestore,
+  updateStudentStarsInFirestore,
 } from './services/firestoreService';
 import {
   AssessmentAttempt,
@@ -274,6 +277,42 @@ function AppShell() {
   const handleSyncWeakTopics = async (): Promise<number> => {
     if (!user) return 0;
     return syncWeakStrandIdsToCodesInFirestore(gradeStudents);
+  };
+
+  const handleUpdateStudentStars = async (studentId: string, starsEarned: number): Promise<number> => {
+    if (!user) {
+      throw new Error('Please sign in first.');
+    }
+    const target = students.find((s) => s.id === studentId);
+    if (!target) {
+      throw new Error('Student record not found.');
+    }
+    const existingCodes = new Set(
+      students.map((s) => s.studentCode).filter((c): c is string => Boolean(c)),
+    );
+    return updateStudentStarsInFirestore({
+      uid: user.uid,
+      isAdmin: adminMode,
+      student: target,
+      starsEarned,
+      existingCodes,
+    });
+  };
+
+  const handleBulkUpdateStudentStars = async (entries: BulkStarUpdateEntry[]): Promise<number> => {
+    if (!user) {
+      throw new Error('Please sign in first.');
+    }
+    const existingCodes = new Set(
+      students.map((s) => s.studentCode).filter((c): c is string => Boolean(c)),
+    );
+    return bulkUpdateStudentStarsInFirestore({
+      uid: user.uid,
+      isAdmin: adminMode,
+      gradeLevel: activeGrade,
+      entries,
+      existingCodes,
+    });
   };
 
   const handleSaveTeacherPortalCode = async (requestedCode?: string): Promise<void> => {
@@ -850,6 +889,8 @@ function AppShell() {
                 onAssignStudentCode={handleAssignStudentCode}
                 onGenerateMissingCodes={handleGenerateMissingCodes}
                 onSyncWeakTopics={handleSyncWeakTopics}
+                onUpdateStudentStars={handleUpdateStudentStars}
+                onBulkUpdateStars={handleBulkUpdateStudentStars}
                 teacherCodeRecord={teacherPortalCode}
                 onSaveTeacherCode={handleSaveTeacherPortalCode}
                 onToggleTeacherCodeActive={handleToggleTeacherPortalCodeActive}
