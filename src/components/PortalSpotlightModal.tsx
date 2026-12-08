@@ -51,7 +51,7 @@ function LeaderRow({
         >
           {index === 0 ? <Trophy className="h-4 w-4" /> : index < 3 ? <Medal className="h-4 w-4" /> : `#${index + 1}`}
         </div>
-        <div className="min-w-0 space-y-0.5">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="truncate text-sm font-bold text-slate-900">{entry.firstName}</span>
             <span
@@ -65,20 +65,13 @@ function LeaderRow({
               </span>
             )}
           </div>
-          <div className="text-[11px] font-medium text-slate-500">
-            <span className="font-mono-tabular">{entry.portalVisits}</span>{' '}
-            {entry.portalVisits === 1 ? 'portal visit' : 'portal visits'}
-          </div>
         </div>
       </div>
 
       <div className="shrink-0 text-right">
-        <div className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 font-mono-tabular">
-          <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+        <div className="inline-flex items-center gap-1 text-sm font-bold text-amber-700 font-mono-tabular">
+          <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
           <span>{entry.starsEarned}</span>
-        </div>
-        <div className="text-[11px] font-semibold text-sky-800 font-mono-tabular">
-          {entry.totalActivities} {entry.totalActivities === 1 ? 'activity' : 'activities'}
         </div>
       </div>
     </div>
@@ -133,7 +126,7 @@ export function PortalSpotlightModal({
 
   if (!isOpen) return null;
 
-  const leaders = (data?.leaders ?? []).slice(0, 3);
+  const leaders = (data?.leaders ?? []).slice(0, 5);
   const progressPercent = Math.max(0, Math.min(100, Math.round((secondsLeft / AUTO_CLOSE_SECONDS) * 100)));
 
   return (
@@ -165,7 +158,7 @@ export function PortalSpotlightModal({
                 Majd International School · All Classes (Grades 1–6)
               </div>
               <h2 id="portal-spotlight-title" className="text-lg font-bold tracking-tight text-white sm:text-xl">
-                Top 3 Overall Students
+                Top 5 Overall Students
               </h2>
             </div>
 
@@ -191,10 +184,10 @@ export function PortalSpotlightModal({
               <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
                 <Trophy className="h-5 w-5" />
               </div>
-              <h3 className="text-sm font-bold text-slate-900">Top 3 Overall Spotlight Ready!</h3>
+              <h3 className="text-sm font-bold text-slate-900">Top 5 Overall Spotlight Ready!</h3>
               <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-600">
                 Enter your entry code from your teacher slip and complete Practice Games, Worksheets, or Revision
-                Notes to rank among the Top 3 overall learners across the school.
+                Notes to rank among the Top 5 overall learners across the school.
               </p>
             </div>
           ) : (

@@ -430,7 +430,7 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
             readNum(d.worksheetsCompleted) +
             readNum(d.flashcardsReviewed) +
             readNum(d.notesViewed);
-          const usageScore = totalActivities * 10 + portalVisits * 3 + starsEarned;
+          const usageScore = starsEarned;
           const freshWeakStrandIds = sanitizeWeakStrandIds(d.weakStrandIds);
           const freshGrade = sanitizeGrade(d.gradeLevel);
           const freshSection = typeof d.classSection === 'string' ? d.classSection : linked.classSection;
@@ -466,7 +466,7 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
             lastActivityLabel: typeof d.lastActivityLabel === 'string' ? d.lastActivityLabel : '',
             lastActivityAt: typeof d.lastActivityAt === 'string' ? d.lastActivityAt : '',
           };
-          if (usageScore > 0 || portalVisits > 0 || totalActivities > 0 || starsEarned > 0) {
+          if (starsEarned > 0) {
             leadersByStudent.set(liveEntry.studentId, liveEntry);
           }
           if (portalVisits > 0) {
@@ -481,13 +481,12 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
   }
 
   const leaders = Array.from(leadersByStudent.values())
+    .filter((entry) => entry.starsEarned > 0)
     .sort((a, b) => {
-      if (b.usageScore !== a.usageScore) return b.usageScore - a.usageScore;
-      if (b.totalActivities !== a.totalActivities) return b.totalActivities - a.totalActivities;
       if (b.starsEarned !== a.starsEarned) return b.starsEarned - a.starsEarned;
-      return b.portalVisits - a.portalVisits;
+      return b.lastActivityAt.localeCompare(a.lastActivityAt);
     })
-    .slice(0, 3);
+    .slice(0, 5);
 
   const recentVisitors = Array.from(visitorsByStudent.values())
     .sort((a, b) => {

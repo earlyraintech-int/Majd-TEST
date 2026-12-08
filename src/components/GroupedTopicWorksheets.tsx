@@ -85,6 +85,8 @@ export function GroupedTopicWorksheets({
   const [writtenNotes, setWrittenNotes] = useState('');
   const [selfChecks, setSelfChecks] = useState<Record<string, boolean>>({});
   const [showAnswerKey, setShowAnswerKey] = useState(false);
+  const [awardedLocalStars, setAwardedLocalStars] = useState(0);
+  const [awardedFirestoreStars, setAwardedFirestoreStars] = useState(0);
 
   useEffect(() => {
     setActiveStrandId(initialStrand);
@@ -99,6 +101,8 @@ export function GroupedTopicWorksheets({
     setWrittenNotes('');
     setSelfChecks({});
     setShowAnswerKey(false);
+    setAwardedLocalStars(0);
+    setAwardedFirestoreStars(0);
   }, [gradeLevel, activeStrandId]);
 
   const activeStrand = strands.find((s) => s.id === activeStrandId) ?? strands[0];
@@ -135,6 +139,19 @@ export function GroupedTopicWorksheets({
     onSelectStrand?.(strandId);
   };
 
+  const WORKSHEET_MAX_STARS = 25;
+
+  const matchCorrectCount = matchedVocabTerms.length;
+
+  const quizCorrectCount = groupedQuestions.filter(
+    (q) => quizAnswers[q.id] === q.correctIndex,
+  ).length;
+
+  const totalAutoGradable = groupedVocab.length + groupedQuestions.length;
+  const totalAutoCorrect = matchCorrectCount + quizCorrectCount;
+  const distributedWorksheetStars =
+    totalAutoGradable > 0 ? Math.round((totalAutoCorrect / totalAutoGradable) * WORKSHEET_MAX_STARS) : 0;
+
   const handleResetWorksheet = () => {
     setSelectedMatchTerm(null);
     setMatchedVocabTerms([]);
@@ -143,24 +160,35 @@ export function GroupedTopicWorksheets({
     setCheckedQuiz(false);
     setWrittenNotes('');
     setSelfChecks({});
+    setAwardedLocalStars(0);
+    setAwardedFirestoreStars(0);
   };
 
   const handlePickMatchMeaning = (meaningTerm: string) => {
     if (!selectedMatchTerm || matchedVocabTerms.includes(meaningTerm)) return;
     if (selectedMatchTerm === meaningTerm) {
       const nextCount = matchedVocabTerms.length + 1;
+      const nextAutoCorrect = nextCount + quizCorrectCount;
+      const nextTargetStars =
+        totalAutoGradable > 0 ? Math.round((nextAutoCorrect / totalAutoGradable) * WORKSHEET_MAX_STARS) : 0;
+      const localDelta = Math.max(0, nextTargetStars - awardedLocalStars);
+
       setMatchedVocabTerms((prev) => [...prev, selectedMatchTerm]);
       setSelectedMatchTerm(null);
       setMatchWrongPair(null);
-      addKidStars(1);
+      if (localDelta > 0) {
+        addKidStars(localDelta);
+        setAwardedLocalStars((prev) => prev + localDelta);
+      }
       if (nextCount === groupedVocab.length) {
-        addKidStars(2);
+        const firestoreDelta = Math.max(0, nextTargetStars - awardedFirestoreStars);
         playCelebrationFanfare();
+        setAwardedFirestoreStars((prev) => prev + firestoreDelta);
         void recordStudentPortalActivity({
           activityType: 'worksheet',
           summary: `Completed ${activeStrand?.shortTitle ?? gradeConfig.label} Vocab Match`,
           gradeLevel,
-          starsDelta: Math.min(100, groupedVocab.length + 2),
+          starsDelta: Math.min(100, firestoreDelta),
         });
       } else {
         playHappyDing();
@@ -173,15 +201,6 @@ export function GroupedTopicWorksheets({
       }, 650);
     }
   };
-
-  const matchCorrectCount = matchedVocabTerms.length;
-
-  const quizCorrectCount = groupedQuestions.filter(
-    (q) => quizAnswers[q.id] === q.correctIndex,
-  ).length;
-
-  const totalAutoGradable = groupedVocab.length + groupedQuestions.length;
-  const totalAutoCorrect = matchCorrectCount + quizCorrectCount;
 
   if (!activeStrand) return null;
 
@@ -728,15 +747,15 @@ export function GroupedTopicWorksheets({
                   ) · Part A: {quizCorrectCount}/{groupedQuestions.length}, Part B: {matchCorrectCount}/
                   {groupedVocab.length}
                 </span>
-                {quizCorrectCount > 0 && (
+                {distributedWorksheetStars > 0 && (
                   <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
                     <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
-                    <span>+25 Stars</span>
+                    <span>+{distributedWorksheetStars} / 25 Stars</span>
                   </span>
                 )}
               </span>
             ) : (
-              <span>Complete Part A &amp; Part B above, then check your answers to earn stars!</span>
+              <span>Complete Part A &amp; Part B above, then check your answers to earn up to 25 stars!</span>
             )}
           </div>
 
@@ -753,9 +772,13 @@ export function GroupedTopicWorksheets({
               type="button"
               onClick={() => {
                 if (!checkedQuiz) {
-                  const earnedStars = quizCorrectCount > 0 ? 25 : 0;
-                  if (earnedStars > 0) {
-                    addKidStars(earnedStars);
+                  const localDelta = Math.max(0, distributedWorksheetStars - awardedLocalStars);
+                  const firestoreDelta = Math.max(0, distributedWorksheetStars - awardedFirestoreStars);
+                  if (distributedWorksheetStars > 0) {
+                    if (localDelta > 0) {
+                      addKidStars(localDelta);
+                      setAwardedLocalStars((prev) => prev + localDelta);
+                    }
                     if (totalAutoCorrect === totalAutoGradable && totalAutoGradable > 0) {
                       playCelebrationFanfare();
                     } else {
@@ -765,11 +788,12 @@ export function GroupedTopicWorksheets({
                   } else {
                     playGentleTryAgain();
                   }
+                  setAwardedFirestoreStars((prev) => prev + firestoreDelta);
                   void recordStudentPortalActivity({
                     activityType: 'worksheet',
-                    summary: `Checked ${activeStrand.shortTitle} Worksheet (${quizCorrectCount}/${groupedQuestions.length})`,
+                    summary: `Checked ${activeStrand.shortTitle} Worksheet (${totalAutoCorrect}/${totalAutoGradable})`,
                     gradeLevel,
-                    starsDelta: earnedStars,
+                    starsDelta: Math.min(100, firestoreDelta),
                   });
                 }
                 setCheckedQuiz(true);

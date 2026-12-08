@@ -158,10 +158,7 @@ function toSpotlightEntry(stats: StudentCodeStats): PortalSpotlightEntry | null 
       ),
     ),
   );
-  const usageScore = Math.max(
-    0,
-    Math.min(1000000, totalActivities * 10 + portalVisits * 3 + starsEarned),
-  );
+  const usageScore = starsEarned;
 
   return {
     studentId,
@@ -178,10 +175,7 @@ function toSpotlightEntry(stats: StudentCodeStats): PortalSpotlightEntry | null 
 }
 
 function compareSpotlightLeaders(a: PortalSpotlightEntry, b: PortalSpotlightEntry): number {
-  if (b.usageScore !== a.usageScore) return b.usageScore - a.usageScore;
-  if (b.totalActivities !== a.totalActivities) return b.totalActivities - a.totalActivities;
   if (b.starsEarned !== a.starsEarned) return b.starsEarned - a.starsEarned;
-  if (b.portalVisits !== a.portalVisits) return b.portalVisits - a.portalVisits;
   return b.lastActivityAt.localeCompare(a.lastActivityAt);
 }
 
@@ -212,11 +206,9 @@ async function syncPortalSpotlightFromCodes(codes: Iterable<StudentCodeStats>): 
       }
     }
 
-    const entries = Array.from(byStudentId.values()).filter(
-      (entry) => entry.usageScore > 0 || entry.portalVisits > 0 || entry.totalActivities > 0 || entry.starsEarned > 0,
-    );
+    const entries = Array.from(byStudentId.values()).filter((entry) => entry.starsEarned > 0);
 
-    const leaders = [...entries].sort(compareSpotlightLeaders).slice(0, 3);
+    const leaders = [...entries].sort(compareSpotlightLeaders).slice(0, 5);
 
     const recentVisitors = entries
       .filter((entry) => entry.portalVisits > 0)
