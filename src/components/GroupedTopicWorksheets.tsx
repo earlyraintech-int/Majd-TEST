@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Lock,
   RotateCcw,
   Star,
   XCircle,
@@ -30,6 +31,9 @@ interface GroupedTopicWorksheetsProps {
   weakStrandIds?: StrandId[];
   onSelectStrand?: (strandId: StrandId) => void;
   onOpenNotesForStrand?: (strandId: StrandId) => void;
+  disabledStrandIds?: StrandId[];
+  allWorksheetsDisabled?: boolean;
+  notesDisabled?: boolean;
 }
 
 export function GroupedTopicWorksheets({
@@ -38,9 +42,13 @@ export function GroupedTopicWorksheets({
   weakStrandIds = [],
   onSelectStrand,
   onOpenNotesForStrand,
+  disabledStrandIds = [],
+  allWorksheetsDisabled = false,
+  notesDisabled = false,
 }: GroupedTopicWorksheetsProps) {
   const gradeConfig = getGradeConfig(gradeLevel);
   const { strands, units, vocabulary, checklist, questions } = gradeConfig;
+  const disabledStrandSet = useMemo(() => new Set<StrandId>(disabledStrandIds), [disabledStrandIds]);
 
   const weakRankMap = useMemo(() => {
     const map = new Map<StrandId, number>();
@@ -64,17 +72,23 @@ export function GroupedTopicWorksheets({
     });
   }, [strands, weakRankMap]);
 
+  const enabledStrands = useMemo(
+    () => (allWorksheetsDisabled ? [] : orderedStrands.filter((s) => !disabledStrandSet.has(s.id))),
+    [orderedStrands, disabledStrandSet, allWorksheetsDisabled],
+  );
+
   const initialStrand = useMemo(() => {
     if (
       selectedStrandId &&
       selectedStrandId !== 'all' &&
       selectedStrandId !== 'weak_only' &&
-      strands.some((s) => s.id === selectedStrandId)
+      strands.some((s) => s.id === selectedStrandId) &&
+      !disabledStrandSet.has(selectedStrandId)
     ) {
       return selectedStrandId;
     }
-    return orderedStrands[0]?.id ?? strands[0]?.id ?? '';
-  }, [selectedStrandId, strands, orderedStrands]);
+    return enabledStrands[0]?.id ?? orderedStrands[0]?.id ?? strands[0]?.id ?? '';
+  }, [selectedStrandId, strands, orderedStrands, enabledStrands, disabledStrandSet]);
 
   const [activeStrandId, setActiveStrandId] = useState<StrandId | string>(initialStrand);
   const [selectedMatchTerm, setSelectedMatchTerm] = useState<string | null>(null);
@@ -91,6 +105,16 @@ export function GroupedTopicWorksheets({
   useEffect(() => {
     setActiveStrandId(initialStrand);
   }, [initialStrand]);
+
+  useEffect(() => {
+    if (
+      enabledStrands.length > 0 &&
+      disabledStrandSet.has(activeStrandId as StrandId) &&
+      enabledStrands[0].id !== activeStrandId
+    ) {
+      setActiveStrandId(enabledStrands[0].id);
+    }
+  }, [enabledStrands, disabledStrandSet, activeStrandId]);
 
   useEffect(() => {
     setSelectedMatchTerm(null);
@@ -245,7 +269,8 @@ export function GroupedTopicWorksheets({
         {/* Grouped Topic Tabs */}
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {orderedStrands.map((strand) => {
-            const isActive = strand.id === activeStrand.id;
+            const isLocked = allWorksheetsDisabled || disabledStrandSet.has(strand.id);
+            const isActive = !isLocked && strand.id === activeStrand.id;
             const priorityIdx = weakRankMap.get(strand.id);
             const isPriority = priorityIdx !== undefined;
             const topicQCount = questions.filter((q) => q.strandId === strand.id).length;
@@ -254,43 +279,71 @@ export function GroupedTopicWorksheets({
               <button
                 key={strand.id}
                 type="button"
+                disabled={isLocked}
+                title={isLocked ? 'Locked by teacher' : undefined}
                 onClick={() => handleSelectStrandTab(strand.id)}
                 className={`worksheet-topic-card flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors ${
-                  isActive
-                    ? isPriority
-                      ? 'border-[#D97706] bg-amber-50'
-                      : 'border-[#0284C7] bg-sky-50'
-                    : isPriority
-                      ? 'border-amber-300 bg-amber-50/50 hover:border-[#D97706] hover:bg-amber-50'
-                      : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40'
+                  isLocked
+                    ? 'cursor-not-allowed border-slate-200 bg-slate-100/90 opacity-70'
+                    : isActive
+                      ? isPriority
+                        ? 'border-[#D97706] bg-amber-50'
+                        : 'border-[#0284C7] bg-sky-50'
+                      : isPriority
+                        ? 'border-amber-300 bg-amber-50/50 hover:border-[#D97706] hover:bg-amber-50'
+                        : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                   <span
                     className={`font-mono-tabular font-semibold ${
-                      isPriority ? 'text-[#B45309]' : isActive ? 'text-[#0369A1]' : 'text-[#1E3A6D]'
+                      isLocked
+                        ? 'text-slate-400'
+                        : isPriority
+                          ? 'text-[#B45309]'
+                          : isActive
+                            ? 'text-[#0369A1]'
+                            : 'text-[#1E3A6D]'
                     }`}
                   >
                     {strand.code} · Units {strand.units.join(', ')}
                   </span>
-                  <span className="font-mono-tabular">
-                    {isPriority ? (
+                  <span className="inline-flex items-center gap-1 font-mono-tabular">
+                    {isLocked ? (
+                      <span className="inline-flex items-center gap-1 font-sans font-semibold text-slate-500">
+                        <Lock className="h-3 w-3" />
+                        <span>Locked</span>
+                      </span>
+                    ) : isPriority ? (
                       <span className="font-sans font-bold text-[#B45309]">Priority #{priorityIdx + 1}</span>
                     ) : (
                       `${topicVCount + topicQCount} items`
                     )}
                   </span>
                 </div>
-                <div className="mt-1 text-sm font-semibold text-slate-900">{strand.shortTitle}</div>
-                <div className="mt-0.5 line-clamp-1 text-xs text-slate-600">{strand.title}</div>
+                <div className={`mt-1 text-sm font-semibold ${isLocked ? 'text-slate-500' : 'text-slate-900'}`}>
+                  {strand.shortTitle}
+                </div>
+                <div className="mt-0.5 line-clamp-1 text-xs text-slate-500">{strand.title}</div>
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Printable & Interactive Worksheet Sheet */}
-      <article className="worksheet-sheet print-worksheet-sheet rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-8">
+      {allWorksheetsDisabled || enabledStrands.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-2">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+            <Lock className="h-5 w-5" />
+          </div>
+          <h3 className="text-base font-bold text-slate-900">Topic Worksheets Locked by Teacher</h3>
+          <p className="mx-auto max-w-md text-xs text-slate-600">
+            Your teacher has locked these worksheets for your account right now. Check Practice Games or Revision Notes, or ask your teacher to unlock a topic.
+          </p>
+        </div>
+      ) : (
+        /* Printable & Interactive Worksheet Sheet */
+        <article className="worksheet-sheet print-worksheet-sheet rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-8">
         {/* Worksheet Title Header */}
         <header className="border-b border-slate-200 pb-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -305,7 +358,7 @@ export function GroupedTopicWorksheets({
               <p className="max-w-2xl text-sm text-slate-600">{activeStrand.description}</p>
             </div>
 
-            {onOpenNotesForStrand && (
+            {onOpenNotesForStrand && !notesDisabled && (
               <button
                 type="button"
                 onClick={() => onOpenNotesForStrand(activeStrand.id)}
@@ -805,7 +858,8 @@ export function GroupedTopicWorksheets({
             </button>
           </div>
         </footer>
-      </article>
+        </article>
+      )}
     </div>
   );
 }

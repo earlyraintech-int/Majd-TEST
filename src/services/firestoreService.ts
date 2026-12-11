@@ -21,6 +21,7 @@ import {
   GradeLevel,
   PortalActivityLogItem,
   PortalActivityType,
+  PortalControlActivityId,
   PortalSpotlightEntry,
   StrandId,
   StudentCodeStats,
@@ -35,6 +36,8 @@ import {
   isValidStudentCodeFormat,
   normalizeStudentCode,
   notifyPortalSpotlightUpdated,
+  sanitizeDisabledActivities,
+  sanitizeDisabledWorksheetStrands,
   sanitizeWeakStrandIds,
 } from './studentCodeService';
 
@@ -131,6 +134,8 @@ function parseStudentCodeDoc(codeId: string, data: Record<string, unknown>): Stu
     lastActivityLabel: typeof data.lastActivityLabel === 'string' ? data.lastActivityLabel : '',
     lastActivityAt: typeof data.lastActivityAt === 'string' ? data.lastActivityAt : '',
     weakStrandIds: sanitizeWeakStrandIds(data.weakStrandIds),
+    disabledActivities: sanitizeDisabledActivities(data.disabledActivities),
+    disabledWorksheetStrands: sanitizeDisabledWorksheetStrands(data.disabledWorksheetStrands),
   };
 }
 
@@ -562,6 +567,10 @@ async function createStudentCodeDocument(params: {
   const { uid, code, studentId, studentName, gradeLevel, classSection, preserveStats, weakStrandIds } = params;
   const codePath = `studentCodes/${code}`;
   const effectiveWeakStrandIds = sanitizeWeakStrandIds(weakStrandIds ?? preserveStats?.weakStrandIds);
+  const effectiveDisabledActivities = sanitizeDisabledActivities(preserveStats?.disabledActivities);
+  const effectiveDisabledWorksheetStrands = sanitizeDisabledWorksheetStrands(
+    preserveStats?.disabledWorksheetStrands,
+  );
   try {
     await setDoc(doc(db, 'studentCodes', code), {
       code,
@@ -580,6 +589,8 @@ async function createStudentCodeDocument(params: {
       lastActivityLabel: preserveStats?.lastActivityLabel ?? '',
       lastActivityAt: preserveStats?.lastActivityAt ?? '',
       weakStrandIds: effectiveWeakStrandIds,
+      disabledActivities: effectiveDisabledActivities,
+      disabledWorksheetStrands: effectiveDisabledWorksheetStrands,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -946,6 +957,68 @@ export async function updateStudentStarsInFirestore(params: {
   }
 
   return safeStars;
+}
+
+export async function updateStudentAccessControlsInFirestore(params: {
+  uid: string;
+  isAdmin: boolean;
+  students: StudentRecord[];
+  disabledActivities: PortalControlActivityId[];
+  disabledWorksheetStrands: StrandId[];
+  gradeStrandIds: StrandId[];
+  existingCodes?: Set<string>;
+}): Promise<number> {
+  const {
+    uid,
+    isAdmin,
+    students,
+    disabledActivities,
+    disabledWorksheetStrands,
+    gradeStrandIds,
+    existingCodes,
+  } = params;
+
+  const usedCodes = new Set(existingCodes ?? []);
+  const cleanActivities = sanitizeDisabledActivities(disabledActivities);
+  const activeGradeStrandSet = new Set<StrandId>(gradeStrandIds);
+  const cleanGradeStrands = sanitizeDisabledWorksheetStrands(disabledWorksheetStrands).filter((id) =>
+    activeGradeStrandSet.has(id),
+  );
+
+  let updatedCount = 0;
+
+  for (const stu of students) {
+    let resolvedCode = stu.portalStats?.code ?? stu.studentCode;
+    if (!resolvedCode || !isValidStudentCodeFormat(resolvedCode) || !stu.portalStats) {
+      resolvedCode = await assignStudentCodeInFirestore({
+        uid,
+        isAdmin,
+        student: stu,
+        requestedCode: resolvedCode && isValidStudentCodeFormat(resolvedCode) ? resolvedCode : undefined,
+        existingCodes: usedCodes,
+      });
+      usedCodes.add(resolvedCode);
+    }
+
+    const otherGradeStrands = (stu.portalStats?.disabledWorksheetStrands ?? []).filter(
+      (id) => !activeGradeStrandSet.has(id),
+    );
+    const mergedStrands = sanitizeDisabledWorksheetStrands([...otherGradeStrands, ...cleanGradeStrands]);
+
+    const codePath = `studentCodes/${resolvedCode}`;
+    try {
+      await updateDoc(doc(db, 'studentCodes', resolvedCode), {
+        disabledActivities: cleanActivities,
+        disabledWorksheetStrands: mergedStrands,
+        updatedAt: serverTimestamp(),
+      });
+      updatedCount += 1;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, codePath);
+    }
+  }
+
+  return updatedCount;
 }
 
 export interface BulkStarUpdateEntry {

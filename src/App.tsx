@@ -1,6 +1,6 @@
 import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { useEffect, useState } from 'react';
-import { LockOpen, LogIn, LogOut } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Lock, LockOpen, LogIn, LogOut } from 'lucide-react';
 import { AssessmentView } from './components/AssessmentView';
 import { ClassOverviewView } from './components/ClassOverviewView';
 import { ParentPage, ParentPortalView } from './components/ParentPortalView';
@@ -11,6 +11,7 @@ import { StudentStarsView } from './components/StudentStarsView';
 import { WeaknessAnalyticsView } from './components/WeaknessAnalyticsView';
 import { SpeechProvider, useSpeech } from './context/SpeechContext';
 import { getGradeConfig } from './data/grades';
+import { isStemLabSupportedGrade } from './data/stemLabTasks';
 import { auth, googleProvider } from './firebase';
 import {
   BulkStarUpdateEntry,
@@ -28,12 +29,20 @@ import {
   syncWeakStrandIdsToCodesInFirestore,
   toggleTeacherPortalCodeActive,
   updateChecklistInFirestore,
+  updateStudentAccessControlsInFirestore,
   updateStudentStarsInFirestore,
 } from './services/firestoreService';
+import {
+  LinkedStudentSession,
+  computePortalLocksForGrade,
+  getLinkedStudentCode,
+  subscribeActiveStudentCode,
+} from './services/studentCodeService';
 import {
   AssessmentAttempt,
   AssessmentPhase,
   GradeLevel,
+  PortalControlActivityId,
   StrandId,
   StudentRecord,
   TeacherPortalCodeRecord,
@@ -68,6 +77,7 @@ function AppShell() {
   const [activeRoute, setActiveRoute] = useState<ActiveRoute>('assessment');
   const [parentSelectedGrade, setParentSelectedGrade] = useState<GradeLevel | null>(null);
   const [parentPage, setParentPage] = useState<ParentPage>('practice');
+  const [linkedPortalSession, setLinkedPortalSession] = useState<LinkedStudentSession | null>(getLinkedStudentCode);
   const [assessmentPhase, setAssessmentPhase] = useState<AssessmentPhase>('pre');
   const [revisionFilter, setRevisionFilter] = useState<StrandId | 'all' | 'weak_only'>('all');
   const [analyticsPrintNonce, setAnalyticsPrintNonce] = useState(0);
@@ -80,6 +90,13 @@ function AppShell() {
   const [showUnlockPrompt, setShowUnlockPrompt] = useState(false);
   const [unlockInput, setUnlockInput] = useState('');
   const [unlockError, setUnlockError] = useState('');
+
+  useEffect(() => {
+    setLinkedPortalSession(getLinkedStudentCode());
+    return subscribeActiveStudentCode(() => {
+      setLinkedPortalSession(getLinkedStudentCode());
+    });
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -316,6 +333,29 @@ function AppShell() {
     });
   };
 
+  const handleUpdateStudentAccessControls = async (params: {
+    students: StudentRecord[];
+    disabledActivities: PortalControlActivityId[];
+    disabledWorksheetStrands: StrandId[];
+    gradeStrandIds: StrandId[];
+  }): Promise<number> => {
+    if (!user) {
+      throw new Error('Please sign in first.');
+    }
+    const existingCodes = new Set(
+      students.map((s) => s.studentCode).filter((c): c is string => Boolean(c)),
+    );
+    return updateStudentAccessControlsInFirestore({
+      uid: user.uid,
+      isAdmin: adminMode,
+      students: params.students,
+      disabledActivities: params.disabledActivities,
+      disabledWorksheetStrands: params.disabledWorksheetStrands,
+      gradeStrandIds: params.gradeStrandIds,
+      existingCodes,
+    });
+  };
+
   const handleSaveTeacherPortalCode = async (requestedCode?: string): Promise<void> => {
     if (!user) {
       throw new Error('Please sign in first.');
@@ -378,6 +418,12 @@ function AppShell() {
     }
   };
 
+  const parentLocks = useMemo(() => {
+    const grade = parentSelectedGrade ?? 'grade1';
+    const strandIds = getGradeConfig(grade).strands.map((s) => s.id);
+    return computePortalLocksForGrade(linkedPortalSession, strandIds, isStemLabSupportedGrade(grade));
+  }, [linkedPortalSession, parentSelectedGrade]);
+
   if (!authReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-6">
@@ -427,36 +473,51 @@ function AppShell() {
                 </button>
                 <button
                   type="button"
+                  disabled={parentLocks.practiceLocked}
+                  title={parentLocks.practiceLocked ? 'Locked by teacher' : undefined}
                   onClick={() => setParentPage('practice')}
-                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    parentPage === 'practice'
-                      ? 'border-[#059669] text-[#047857] font-semibold'
-                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  className={`inline-flex items-center gap-1.5 border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    parentLocks.practiceLocked
+                      ? 'cursor-not-allowed border-transparent text-slate-400'
+                      : parentPage === 'practice'
+                        ? 'border-[#059669] text-[#047857] font-semibold'
+                        : 'border-transparent text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Practice Games
+                  {parentLocks.practiceLocked && <Lock className="h-3.5 w-3.5 shrink-0" />}
+                  <span>Practice Games</span>
                 </button>
                 <button
                   type="button"
+                  disabled={parentLocks.notesLocked}
+                  title={parentLocks.notesLocked ? 'Locked by teacher' : undefined}
                   onClick={() => setParentPage('notes')}
-                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    parentPage === 'notes'
-                      ? 'border-[#4F46E5] text-[#4338CA] font-semibold'
-                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  className={`inline-flex items-center gap-1.5 border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    parentLocks.notesLocked
+                      ? 'cursor-not-allowed border-transparent text-slate-400'
+                      : parentPage === 'notes'
+                        ? 'border-[#4F46E5] text-[#4338CA] font-semibold'
+                        : 'border-transparent text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Revision Notes
+                  {parentLocks.notesLocked && <Lock className="h-3.5 w-3.5 shrink-0" />}
+                  <span>Revision Notes</span>
                 </button>
                 <button
                   type="button"
+                  disabled={parentLocks.worksheetsLocked}
+                  title={parentLocks.worksheetsLocked ? 'Locked by teacher' : undefined}
                   onClick={() => setParentPage('worksheets')}
-                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    parentPage === 'worksheets'
-                      ? 'border-[#0284C7] text-[#0369A1] font-semibold'
-                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  className={`inline-flex items-center gap-1.5 border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    parentLocks.worksheetsLocked
+                      ? 'cursor-not-allowed border-transparent text-slate-400'
+                      : parentPage === 'worksheets'
+                        ? 'border-[#0284C7] text-[#0369A1] font-semibold'
+                        : 'border-transparent text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Worksheets
+                  {parentLocks.worksheetsLocked && <Lock className="h-3.5 w-3.5 shrink-0" />}
+                  <span>Worksheets</span>
                 </button>
               </nav>
             </div>
@@ -469,8 +530,19 @@ function AppShell() {
             onSelectGrade={(grade) => {
               const enteringFromPicker = parentSelectedGrade === null && grade !== null;
               setParentSelectedGrade(grade);
-              if (enteringFromPicker) {
-                setParentPage('practice');
+              if (enteringFromPicker && grade) {
+                const locks = computePortalLocksForGrade(
+                  linkedPortalSession,
+                  getGradeConfig(grade).strands.map((s) => s.id),
+                  isStemLabSupportedGrade(grade),
+                );
+                if (!locks.practiceLocked) {
+                  setParentPage('practice');
+                } else if (!locks.notesLocked) {
+                  setParentPage('notes');
+                } else {
+                  setParentPage('worksheets');
+                }
               }
             }}
             activePage={parentPage}
@@ -913,6 +985,7 @@ function AppShell() {
                 onSyncWeakTopics={handleSyncWeakTopics}
                 onUpdateStudentStars={handleUpdateStudentStars}
                 onBulkUpdateStars={handleBulkUpdateStudentStars}
+                onUpdateStudentAccessControls={handleUpdateStudentAccessControls}
                 teacherCodeRecord={teacherPortalCode}
                 onSaveTeacherCode={handleSaveTeacherPortalCode}
                 onToggleTeacherCodeActive={handleToggleTeacherPortalCodeActive}

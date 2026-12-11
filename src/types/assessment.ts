@@ -152,6 +152,17 @@ export interface AssessmentAttempt {
 
 export type PortalActivityType = 'visit' | 'game' | 'flashcard' | 'worksheet' | 'notes';
 
+export type PortalControlActivityId =
+  | 'flashcards'
+  | 'match'
+  | 'sorter'
+  | 'challenge'
+  | 'beatclock'
+  | 'scramble'
+  | 'stemlab'
+  | 'notes'
+  | 'worksheets';
+
 export interface StudentCodeStats {
   code: string;
   studentId: string;
@@ -169,6 +180,8 @@ export interface StudentCodeStats {
   lastActivityLabel: string;
   lastActivityAt: string;
   weakStrandIds?: StrandId[];
+  disabledActivities?: PortalControlActivityId[];
+  disabledWorksheetStrands?: StrandId[];
 }
 
 export interface TeacherPortalCodeRecord {

@@ -3,6 +3,7 @@ import { db } from '../firebase';
 import {
   GradeLevel,
   PortalActivityType,
+  PortalControlActivityId,
   PortalSpotlightData,
   PortalSpotlightEntry,
   StrandId,
@@ -16,6 +17,29 @@ const SESSION_NOTES_GRADE_KEY = 'majd_session_notes_grade_v1';
 // Unambiguous uppercase alphanumeric characters (omits 0, O, 1, I)
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
+export interface PortalActivityControlOption {
+  id: PortalControlActivityId;
+  label: string;
+  category: 'game' | 'section';
+  gradesNote?: string;
+}
+
+export const PORTAL_ACTIVITY_OPTIONS: PortalActivityControlOption[] = [
+  { id: 'flashcards', label: 'Flashcards', category: 'game' },
+  { id: 'match', label: 'Term Match', category: 'game' },
+  { id: 'sorter', label: 'Category Sorter', category: 'game' },
+  { id: 'challenge', label: 'Quick Challenge', category: 'game' },
+  { id: 'beatclock', label: 'Beat the Clock', category: 'game' },
+  { id: 'scramble', label: 'Word Scramble', category: 'game' },
+  { id: 'stemlab', label: 'STEM Lab', category: 'game', gradesNote: 'Grades 3–6' },
+  { id: 'notes', label: 'Revision Notes', category: 'section' },
+  { id: 'worksheets', label: 'All Worksheets', category: 'section' },
+];
+
+const ALLOWED_PORTAL_ACTIVITY_IDS = new Set<PortalControlActivityId>(
+  PORTAL_ACTIVITY_OPTIONS.map((opt) => opt.id),
+);
+
 export interface LinkedStudentSession {
   code: string;
   ownerUid: string;
@@ -25,6 +49,8 @@ export interface LinkedStudentSession {
   classSection: string;
   isTeacherPreview?: boolean;
   weakStrandIds?: StrandId[];
+  disabledActivities?: PortalControlActivityId[];
+  disabledWorksheetStrands?: StrandId[];
 }
 
 type StudentCodeListener = () => void;
@@ -130,6 +156,100 @@ export function sanitizeWeakStrandIds(raw: unknown): StrandId[] {
   return result;
 }
 
+export function sanitizeDisabledActivities(raw: unknown): PortalControlActivityId[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<PortalControlActivityId>();
+  const result: PortalControlActivityId[] = [];
+  for (const item of raw) {
+    if (
+      typeof item === 'string' &&
+      ALLOWED_PORTAL_ACTIVITY_IDS.has(item as PortalControlActivityId) &&
+      !seen.has(item as PortalControlActivityId)
+    ) {
+      const typed = item as PortalControlActivityId;
+      seen.add(typed);
+      result.push(typed);
+      if (result.length >= 9) break;
+    }
+  }
+  return result;
+}
+
+export function sanitizeDisabledWorksheetStrands(raw: unknown): StrandId[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: StrandId[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && item.length >= 3 && item.length <= 40 && !seen.has(item)) {
+      seen.add(item);
+      result.push(item as StrandId);
+      if (result.length >= 36) break;
+    }
+  }
+  return result;
+}
+
+export function haveSameStringLists(a?: readonly string[], b?: readonly string[]): boolean {
+  const left = Array.from(new Set(a ?? [])).sort();
+  const right = Array.from(new Set(b ?? [])).sort();
+  if (left.length !== right.length) return false;
+  return left.every((val, idx) => val === right[idx]);
+}
+
+export interface GradePortalLockSummary {
+  disabledActivities: PortalControlActivityId[];
+  disabledWorksheetStrands: StrandId[];
+  practiceLocked: boolean;
+  notesLocked: boolean;
+  allWorksheetsFlag: boolean;
+  worksheetsLocked: boolean;
+}
+
+export function computePortalLocksForGrade(
+  session: LinkedStudentSession | null,
+  gradeStrandIds: readonly StrandId[],
+  supportsStemLab: boolean,
+): GradePortalLockSummary {
+  if (!session || session.isTeacherPreview) {
+    return {
+      disabledActivities: [],
+      disabledWorksheetStrands: [],
+      practiceLocked: false,
+      notesLocked: false,
+      allWorksheetsFlag: false,
+      worksheetsLocked: false,
+    };
+  }
+
+  const disabledActivities = sanitizeDisabledActivities(session.disabledActivities);
+  const disabledWorksheetStrands = sanitizeDisabledWorksheetStrands(session.disabledWorksheetStrands);
+  const practiceIds: PortalControlActivityId[] = [
+    'flashcards',
+    'match',
+    'sorter',
+    'challenge',
+    'beatclock',
+    'scramble',
+    ...(supportsStemLab ? (['stemlab'] as const) : []),
+  ];
+
+  const practiceLocked = practiceIds.every((id) => disabledActivities.includes(id));
+  const notesLocked = disabledActivities.includes('notes');
+  const allWorksheetsFlag = disabledActivities.includes('worksheets');
+  const disabledGradeStrandCount = gradeStrandIds.filter((id) => disabledWorksheetStrands.includes(id)).length;
+  const worksheetsLocked =
+    allWorksheetsFlag || (gradeStrandIds.length > 0 && disabledGradeStrandCount >= gradeStrandIds.length);
+
+  return {
+    disabledActivities,
+    disabledWorksheetStrands,
+    practiceLocked,
+    notesLocked,
+    allWorksheetsFlag,
+    worksheetsLocked,
+  };
+}
+
 export function getLinkedStudentCode(): LinkedStudentSession | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -157,6 +277,8 @@ export function getLinkedStudentCode(): LinkedStudentSession | null {
       classSection: typeof parsed.classSection === 'string' ? parsed.classSection : 'Grade 1A',
       isTeacherPreview: parsed.isTeacherPreview === true,
       weakStrandIds: sanitizeWeakStrandIds(parsed.weakStrandIds),
+      disabledActivities: sanitizeDisabledActivities(parsed.disabledActivities),
+      disabledWorksheetStrands: sanitizeDisabledWorksheetStrands(parsed.disabledWorksheetStrands),
     };
   } catch {
     return null;
@@ -276,6 +398,8 @@ export async function verifyAndLinkStudentCode(rawCode: string): Promise<LinkedS
       classSection: typeof data.classSection === 'string' ? data.classSection : 'Grade 1A',
       isTeacherPreview: false,
       weakStrandIds: sanitizeWeakStrandIds(data.weakStrandIds),
+      disabledActivities: sanitizeDisabledActivities(data.disabledActivities),
+      disabledWorksheetStrands: sanitizeDisabledWorksheetStrands(data.disabledWorksheetStrands),
     };
 
     saveLinkedStudentSession(session);
@@ -432,6 +556,8 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
             readNum(d.notesViewed);
           const usageScore = starsEarned;
           const freshWeakStrandIds = sanitizeWeakStrandIds(d.weakStrandIds);
+          const freshDisabledActivities = sanitizeDisabledActivities(d.disabledActivities);
+          const freshDisabledWorksheetStrands = sanitizeDisabledWorksheetStrands(d.disabledWorksheetStrands);
           const freshGrade = sanitizeGrade(d.gradeLevel);
           const freshSection = typeof d.classSection === 'string' ? d.classSection : linked.classSection;
           const freshFirstName =
@@ -441,6 +567,8 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
 
           if (
             !haveSameStrandIds(linked.weakStrandIds, freshWeakStrandIds) ||
+            !haveSameStringLists(linked.disabledActivities, freshDisabledActivities) ||
+            !haveSameStringLists(linked.disabledWorksheetStrands, freshDisabledWorksheetStrands) ||
             linked.gradeLevel !== freshGrade ||
             linked.classSection !== freshSection ||
             linked.studentFirstName !== freshFirstName
@@ -451,6 +579,8 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
               gradeLevel: freshGrade,
               classSection: freshSection,
               weakStrandIds: freshWeakStrandIds,
+              disabledActivities: freshDisabledActivities,
+              disabledWorksheetStrands: freshDisabledWorksheetStrands,
             });
           }
 
@@ -501,4 +631,45 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
     leaders,
     recentVisitors,
   };
+}
+
+export async function refreshLinkedStudentSession(): Promise<void> {
+  const linked = getLinkedStudentCode();
+  if (!linked || linked.isTeacherPreview) return;
+  try {
+    const codeSnap = await getDoc(doc(db, 'studentCodes', linked.code));
+    if (!codeSnap.exists()) return;
+    const d = codeSnap.data();
+    if (d.active !== true) return;
+    const freshWeakStrandIds = sanitizeWeakStrandIds(d.weakStrandIds);
+    const freshDisabledActivities = sanitizeDisabledActivities(d.disabledActivities);
+    const freshDisabledWorksheetStrands = sanitizeDisabledWorksheetStrands(d.disabledWorksheetStrands);
+    const freshGrade = sanitizeGrade(d.gradeLevel);
+    const freshSection = typeof d.classSection === 'string' ? d.classSection : linked.classSection;
+    const freshFirstName =
+      typeof d.studentFirstName === 'string' && d.studentFirstName.trim()
+        ? d.studentFirstName.trim()
+        : linked.studentFirstName;
+
+    if (
+      !haveSameStrandIds(linked.weakStrandIds, freshWeakStrandIds) ||
+      !haveSameStringLists(linked.disabledActivities, freshDisabledActivities) ||
+      !haveSameStringLists(linked.disabledWorksheetStrands, freshDisabledWorksheetStrands) ||
+      linked.gradeLevel !== freshGrade ||
+      linked.classSection !== freshSection ||
+      linked.studentFirstName !== freshFirstName
+    ) {
+      saveLinkedStudentSession({
+        ...linked,
+        studentFirstName: freshFirstName,
+        gradeLevel: freshGrade,
+        classSection: freshSection,
+        weakStrandIds: freshWeakStrandIds,
+        disabledActivities: freshDisabledActivities,
+        disabledWorksheetStrands: freshDisabledWorksheetStrands,
+      });
+    }
+  } catch {
+    // Best-effort live sync
+  }
 }

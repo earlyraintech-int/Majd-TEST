@@ -1,9 +1,34 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Download, KeyRound, Printer, RefreshCw, Search, Sparkles, Star, Trash2 } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Download,
+  KeyRound,
+  Lock,
+  Printer,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Star,
+  Trash2,
+  Unlock,
+  X,
+} from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
+import { isStemLabSupportedGrade } from '../data/stemLabTasks';
 import { BulkStarUpdateEntry } from '../services/firestoreService';
-import { normalizeStudentCode } from '../services/studentCodeService';
-import { GradeLevel, StudentRecord, TeacherPortalCodeRecord } from '../types/assessment';
+import {
+  PORTAL_ACTIVITY_OPTIONS,
+  normalizeStudentCode,
+  sanitizeDisabledActivities,
+  sanitizeDisabledWorksheetStrands,
+} from '../services/studentCodeService';
+import {
+  GradeLevel,
+  PortalControlActivityId,
+  StrandId,
+  StudentRecord,
+  TeacherPortalCodeRecord,
+} from '../types/assessment';
 import {
   computeCohortSummary,
   computeStrandBreakdowns,
@@ -26,6 +51,12 @@ interface ClassOverviewViewProps {
   onSyncWeakTopics?: () => Promise<number>;
   onUpdateStudentStars?: (studentId: string, starsEarned: number) => Promise<number>;
   onBulkUpdateStars?: (entries: BulkStarUpdateEntry[]) => Promise<number>;
+  onUpdateStudentAccessControls?: (params: {
+    students: StudentRecord[];
+    disabledActivities: PortalControlActivityId[];
+    disabledWorksheetStrands: StrandId[];
+    gradeStrandIds: StrandId[];
+  }) => Promise<number>;
   teacherCodeRecord?: TeacherPortalCodeRecord | null;
   onSaveTeacherCode?: (requestedCode?: string) => Promise<void>;
   onToggleTeacherCodeActive?: (active: boolean) => Promise<void>;
@@ -85,6 +116,7 @@ export function ClassOverviewView({
   onSyncWeakTopics,
   onUpdateStudentStars,
   onBulkUpdateStars,
+  onUpdateStudentAccessControls,
   teacherCodeRecord = null,
   onSaveTeacherCode,
   onToggleTeacherCodeActive,
@@ -116,6 +148,14 @@ export function ClassOverviewView({
   const [savingBulkStars, setSavingBulkStars] = useState(false);
   const [bulkStarsStatus, setBulkStarsStatus] = useState('');
 
+  const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
+  const [accessModalStudents, setAccessModalStudents] = useState<StudentRecord[] | null>(null);
+  const [draftDisabledActivities, setDraftDisabledActivities] = useState<Set<PortalControlActivityId>>(new Set());
+  const [draftDisabledStrands, setDraftDisabledStrands] = useState<Set<StrandId>>(new Set());
+  const [savingAccessControls, setSavingAccessControls] = useState(false);
+  const [accessControlStatus, setAccessControlStatus] = useState('');
+  const [accessControlError, setAccessControlError] = useState('');
+
   useEffect(() => {
     setSectionFilter('all');
     setConfirmDeleteId(null);
@@ -130,6 +170,10 @@ export function ClassOverviewView({
     setBulkStudentOverrides({});
     setBulkStarsStatus('');
     setDefaultBulkSection(getGradeConfig(gradeLevel).sections[0] ?? 'Grade 1A');
+    setSelectedStudentIds(new Set());
+    setAccessModalStudents(null);
+    setAccessControlStatus('');
+    setAccessControlError('');
   }, [gradeLevel]);
 
   const parsedBulkRows = useMemo<ParsedBulkStarRow[]>(() => {
@@ -195,6 +239,51 @@ export function ClassOverviewView({
       return true;
     });
   }, [students, sectionFilter, searchQuery]);
+
+  const supportsStemLab = isStemLabSupportedGrade(gradeLevel);
+  const gradeActivityOptions = useMemo(
+    () => PORTAL_ACTIVITY_OPTIONS.filter((opt) => opt.id !== 'stemlab' || supportsStemLab),
+    [supportsStemLab],
+  );
+  const gradeStrandIdSet = useMemo(
+    () => new Set<StrandId>(gradeConfig.strands.map((s) => s.id)),
+    [gradeConfig.strands],
+  );
+  const selectedVisibleStudents = useMemo(
+    () => sectionStudents.filter((s) => selectedStudentIds.has(s.id)),
+    [sectionStudents, selectedStudentIds],
+  );
+  const allVisibleSelected =
+    sectionStudents.length > 0 && selectedVisibleStudents.length === sectionStudents.length;
+
+  const openAccessControlsModal = (targets: StudentRecord[]) => {
+    if (targets.length === 0) return;
+    const commonActivities = new Set<PortalControlActivityId>();
+    for (const opt of gradeActivityOptions) {
+      if (
+        targets.every((s) =>
+          sanitizeDisabledActivities(s.portalStats?.disabledActivities).includes(opt.id),
+        )
+      ) {
+        commonActivities.add(opt.id);
+      }
+    }
+    const commonStrands = new Set<StrandId>();
+    for (const strand of gradeConfig.strands) {
+      if (
+        targets.every((s) =>
+          sanitizeDisabledWorksheetStrands(s.portalStats?.disabledWorksheetStrands).includes(strand.id),
+        )
+      ) {
+        commonStrands.add(strand.id);
+      }
+    }
+    setDraftDisabledActivities(commonActivities);
+    setDraftDisabledStrands(commonStrands);
+    setAccessControlError('');
+    setAccessControlStatus('');
+    setAccessModalStudents(targets);
+  };
 
   const cohort = useMemo(() => computeCohortSummary(sectionStudents, gradeLevel), [sectionStudents, gradeLevel]);
 
@@ -518,6 +607,29 @@ export function ClassOverviewView({
             </p>
           </div>
           <div className="no-print flex flex-wrap items-center gap-2">
+            {onUpdateStudentAccessControls && sectionStudents.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  openAccessControlsModal(
+                    selectedVisibleStudents.length > 0 ? selectedVisibleStudents : sectionStudents,
+                  )
+                }
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  selectedVisibleStudents.length > 0
+                    ? 'border-[#1E3A6D] bg-[#1E3A6D] text-white hover:bg-[#162C54]'
+                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                }`}
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>
+                  {selectedVisibleStudents.length > 0
+                    ? `Lock Selected (${selectedVisibleStudents.length})`
+                    : 'Lock Activities / Worksheets'}
+                </span>
+              </button>
+            )}
+
             {onBulkUpdateStars && (
               <button
                 type="button"
@@ -806,6 +918,12 @@ export function ClassOverviewView({
           </div>
         )}
 
+        {accessControlStatus && (
+          <div className="no-print mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+            {accessControlStatus}
+          </div>
+        )}
+
         {bulkStarsStatus && (
           <div className="no-print mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
             {bulkStarsStatus}
@@ -875,6 +993,23 @@ export function ClassOverviewView({
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                {onUpdateStudentAccessControls && (
+                  <th className="no-print w-9 py-2.5 pr-2">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible students"
+                      checked={allVisibleSelected}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedStudentIds(new Set(sectionStudents.map((s) => s.id)));
+                        } else {
+                          setSelectedStudentIds(new Set());
+                        }
+                      }}
+                      className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A6D]"
+                    />
+                  </th>
+                )}
                 <th className="py-2.5 pr-4">Student Name</th>
                 <th className="px-3 py-2.5">Class</th>
                 <th className="px-3 py-2.5">Entry Code</th>
@@ -889,7 +1024,7 @@ export function ClassOverviewView({
             <tbody className="divide-y divide-slate-200">
               {sectionStudents.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-sm text-slate-500">
+                  <td colSpan={onUpdateStudentAccessControls ? 10 : 9} className="py-8 text-center text-sm text-slate-500">
                     No students match the current filter.
                   </td>
                 </tr>
@@ -915,12 +1050,43 @@ export function ClassOverviewView({
                   );
                   const isEditingStars = editingStarsId === student.id;
                   const isSavingStars = savingStarsId === student.id;
+                  const studentDisabledActivities = sanitizeDisabledActivities(stats?.disabledActivities).filter(
+                    (id) => id !== 'stemlab' || supportsStemLab,
+                  );
+                  const studentDisabledGradeStrands = sanitizeDisabledWorksheetStrands(
+                    stats?.disabledWorksheetStrands,
+                  ).filter((id) => gradeStrandIdSet.has(id));
+                  const lockCount = studentDisabledActivities.length + studentDisabledGradeStrands.length;
+                  const isSelectedRow = selectedStudentIds.has(student.id);
 
                   return (
                     <tr
                       key={student.id}
-                      className={`print-break-inside-avoid ${isTargetDelete ? 'bg-red-50/50' : 'hover:bg-slate-50/70'}`}
+                      className={`print-break-inside-avoid ${
+                        isTargetDelete ? 'bg-red-50/50' : isSelectedRow ? 'bg-sky-50/50' : 'hover:bg-slate-50/70'
+                      }`}
                     >
+                      {onUpdateStudentAccessControls && (
+                        <td className="no-print py-3 pr-2">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${student.name}`}
+                            checked={isSelectedRow}
+                            onChange={(e) => {
+                              setSelectedStudentIds((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) {
+                                  next.add(student.id);
+                                } else {
+                                  next.delete(student.id);
+                                }
+                                return next;
+                              });
+                            }}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A6D]"
+                          />
+                        </td>
+                      )}
                       <td className="py-3 pr-4 font-semibold text-slate-900">{student.name}</td>
                       <td className="px-3 py-3 text-xs text-slate-600 whitespace-nowrap">{student.classSection}</td>
                       <td className="px-3 py-3 text-xs">
@@ -1101,6 +1267,21 @@ export function ClassOverviewView({
                       </td>
                       <td className="no-print py-3 pl-4 text-right">
                         <div className="inline-flex items-center justify-end gap-2">
+                          {onUpdateStudentAccessControls && (
+                            <button
+                              type="button"
+                              onClick={() => openAccessControlsModal([student])}
+                              title={`Lock or unlock activities and worksheets for ${student.name}`}
+                              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                lockCount > 0
+                                  ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Lock className="h-3.5 w-3.5" />
+                              <span>{lockCount > 0 ? `Locks (${lockCount})` : 'Locks'}</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onInspectStudent(student.id)}
@@ -1144,6 +1325,269 @@ export function ClassOverviewView({
           </table>
         </div>
       </div>
+
+      {/* Student Access Controls Modal (Single Student or Bulk Selection) */}
+      {accessModalStudents && onUpdateStudentAccessControls && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="access-controls-modal-title"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4">
+              <div>
+                <div className="text-xs font-semibold text-slate-500">
+                  {gradeConfig.label} Home Portal Controls
+                </div>
+                <h3 id="access-controls-modal-title" className="text-lg font-bold text-slate-900">
+                  {accessModalStudents.length === 1
+                    ? `Lock Activities & Worksheets · ${accessModalStudents[0].name}`
+                    : `Bulk Lock Activities & Worksheets (${accessModalStudents.length} Students)`}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Checked items are <strong className="text-slate-900">locked</strong> for{' '}
+                  {accessModalStudents.length === 1
+                    ? `${accessModalStudents[0].name} (${accessModalStudents[0].classSection})`
+                    : `the ${accessModalStudents.length} selected students`}
+                  . Teacher Preview mode stays unlocked.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAccessModalStudents(null)}
+                aria-label="Close access controls modal"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+              {accessModalStudents.length > 1 && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                  <strong className="text-slate-900">Target Students:</strong>{' '}
+                  {accessModalStudents.slice(0, 6).map((s) => s.name).join(', ')}
+                  {accessModalStudents.length > 6
+                    ? `, and ${accessModalStudents.length - 6} more`
+                    : ''}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">
+                  Locked: {draftDisabledActivities.size} activities · {draftDisabledStrands.size} worksheets
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftDisabledActivities(new Set(gradeActivityOptions.map((o) => o.id)));
+                      setDraftDisabledStrands(new Set(gradeConfig.strands.map((s) => s.id)));
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                  >
+                    <Lock className="h-3 w-3" />
+                    <span>Lock All</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftDisabledActivities(new Set());
+                      setDraftDisabledStrands(new Set());
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    <Unlock className="h-3 w-3" />
+                    <span>Unlock All</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Section 1: Practice Games & Portal Sections */}
+              <div className="space-y-2.5">
+                <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Practice Games &amp; Portal Sections
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {gradeActivityOptions.map((opt) => {
+                    const checked = draftDisabledActivities.has(opt.id);
+                    const lockedCountAmongTargets = accessModalStudents.filter((s) =>
+                      sanitizeDisabledActivities(s.portalStats?.disabledActivities).includes(opt.id),
+                    ).length;
+                    const isPartial =
+                      accessModalStudents.length > 1 &&
+                      lockedCountAmongTargets > 0 &&
+                      lockedCountAmongTargets < accessModalStudents.length;
+
+                    return (
+                      <label
+                        key={opt.id}
+                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs transition-colors ${
+                          checked
+                            ? 'border-amber-300 bg-amber-50 text-amber-950 font-semibold'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setDraftDisabledActivities((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) {
+                                  next.add(opt.id);
+                                } else {
+                                  next.delete(opt.id);
+                                }
+                                return next;
+                              });
+                            }}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 shrink-0"
+                          />
+                          <span className="truncate">{opt.label}</span>
+                        </span>
+                        {isPartial ? (
+                          <span className="font-mono-tabular text-[10px] font-semibold text-amber-700 shrink-0">
+                            {lockedCountAmongTargets}/{accessModalStudents.length}
+                          </span>
+                        ) : checked ? (
+                          <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                        ) : null}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Section 2: Topic Worksheets for Current Grade */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                    {gradeConfig.label} Topic Worksheets
+                  </span>
+                  {draftDisabledActivities.has('worksheets') && (
+                    <span className="text-[11px] font-semibold text-amber-700">
+                      &ldquo;All Worksheets&rdquo; is locked above (every worksheet hidden).
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {gradeConfig.strands.map((strand) => {
+                    const checked = draftDisabledStrands.has(strand.id);
+                    const lockedCountAmongTargets = accessModalStudents.filter((s) =>
+                      sanitizeDisabledWorksheetStrands(s.portalStats?.disabledWorksheetStrands).includes(
+                        strand.id,
+                      ),
+                    ).length;
+                    const isPartial =
+                      accessModalStudents.length > 1 &&
+                      lockedCountAmongTargets > 0 &&
+                      lockedCountAmongTargets < accessModalStudents.length;
+
+                    return (
+                      <label
+                        key={strand.id}
+                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs transition-colors ${
+                          checked
+                            ? 'border-amber-300 bg-amber-50 text-amber-950 font-semibold'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="flex items-start gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setDraftDisabledStrands((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) {
+                                  next.add(strand.id);
+                                } else {
+                                  next.delete(strand.id);
+                                }
+                                return next;
+                              });
+                            }}
+                            className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-amber-600 shrink-0"
+                          />
+                          <span className="min-w-0">
+                            <span className="block truncate">{strand.shortTitle}</span>
+                            <span className="block font-mono-tabular text-[11px] font-normal text-slate-500">
+                              {strand.code} · Units {strand.units.join(', ')}
+                            </span>
+                          </span>
+                        </span>
+                        {isPartial ? (
+                          <span className="font-mono-tabular text-[10px] font-semibold text-amber-700 shrink-0">
+                            {lockedCountAmongTargets}/{accessModalStudents.length}
+                          </span>
+                        ) : checked ? (
+                          <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                        ) : null}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {accessControlError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700">
+                  {accessControlError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200 bg-slate-50 px-6 py-3.5">
+              <button
+                type="button"
+                disabled={savingAccessControls}
+                onClick={() => setAccessModalStudents(null)}
+                className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingAccessControls}
+                onClick={async () => {
+                  setSavingAccessControls(true);
+                  setAccessControlError('');
+                  try {
+                    const updated = await onUpdateStudentAccessControls({
+                      students: accessModalStudents,
+                      disabledActivities: Array.from(draftDisabledActivities),
+                      disabledWorksheetStrands: Array.from(draftDisabledStrands),
+                      gradeStrandIds: gradeConfig.strands.map((s) => s.id),
+                    });
+                    const lockedItemsTotal = draftDisabledActivities.size + draftDisabledStrands.size;
+                    setAccessControlStatus(
+                      accessModalStudents.length === 1
+                        ? `Updated portal locks for ${accessModalStudents[0].name} (${lockedItemsTotal} locked).`
+                        : `Updated portal locks for ${updated} ${gradeConfig.label} students (${lockedItemsTotal} locked items applied).`,
+                    );
+                    if (accessModalStudents.length > 1) {
+                      setSelectedStudentIds(new Set());
+                    }
+                    setAccessModalStudents(null);
+                  } catch (err) {
+                    setAccessControlError(
+                      err instanceof Error ? err.message : 'Unable to save activity and worksheet locks.',
+                    );
+                  } finally {
+                    setSavingAccessControls(false);
+                  }
+                }}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1E3A6D] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#162C54] disabled:opacity-50"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>{savingAccessControls ? 'Saving Locks...' : 'Save Locks'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Printable Teacher Sign-Off Footer (Shown Only When Printing) */}
       <footer className="print-only print-break-inside-avoid rounded-xl border border-slate-300 p-5 space-y-6">

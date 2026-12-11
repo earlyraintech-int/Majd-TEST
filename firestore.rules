@@ -179,6 +179,8 @@ service cloud.firestore {
           'lastActivityLabel',
           'lastActivityAt',
           'weakStrandIds',
+          'disabledActivities',
+          'disabledWorksheetStrands',
           'createdAt',
           'updatedAt'
         ])
@@ -205,6 +207,22 @@ service cloud.firestore {
           (
             data.weakStrandIds.size() == 0 ||
             (data.weakStrandIds[0] is string && data.weakStrandIds[0].size() >= 3 && data.weakStrandIds[0].size() <= 40)
+          )
+        ))
+        && (!('disabledActivities' in data) || (
+          data.disabledActivities is list &&
+          data.disabledActivities.size() <= 9 &&
+          (
+            data.disabledActivities.size() == 0 ||
+            (data.disabledActivities[0] is string && data.disabledActivities[0].size() >= 4 && data.disabledActivities[0].size() <= 16)
+          )
+        ))
+        && (!('disabledWorksheetStrands' in data) || (
+          data.disabledWorksheetStrands is list &&
+          data.disabledWorksheetStrands.size() <= 36 &&
+          (
+            data.disabledWorksheetStrands.size() == 0 ||
+            (data.disabledWorksheetStrands[0] is string && data.disabledWorksheetStrands[0].size() >= 3 && data.disabledWorksheetStrands[0].size() <= 40)
           )
         ))
         && data.createdAt is timestamp

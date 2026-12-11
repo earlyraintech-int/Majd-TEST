@@ -1,12 +1,15 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Award, CheckCircle2, KeyRound, ShieldCheck, Sparkles, Star, Trophy, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowRight, Award, CheckCircle2, KeyRound, Lock, ShieldCheck, Sparkles, Star, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
+import { isStemLabSupportedGrade } from '../data/stemLabTasks';
 import {
   LinkedStudentSession,
   clearLinkedStudentCode,
+  computePortalLocksForGrade,
   fetchPortalSpotlight,
   getLinkedStudentCode,
   normalizeStudentCode,
+  refreshLinkedStudentSession,
   subscribeActiveStudentCode,
   subscribePortalSpotlightUpdated,
   trackNotesViewOncePerGrade,
@@ -153,10 +156,49 @@ export function ParentPortalView({
   const { strands, units, vocabulary, questions } = gradeConfig;
 
   useEffect(() => {
-    if (selectedGrade && activePage === 'notes' && linkedStudent) {
+    if (selectedGrade && linkedStudent && !linkedStudent.isTeacherPreview) {
+      void refreshLinkedStudentSession();
+    }
+  }, [selectedGrade, linkedStudent?.code, linkedStudent?.isTeacherPreview]);
+
+  const portalLocks = useMemo(
+    () =>
+      computePortalLocksForGrade(
+        linkedStudent,
+        strands.map((s) => s.id),
+        isStemLabSupportedGrade(gradeLevel),
+      ),
+    [linkedStudent, strands, gradeLevel],
+  );
+
+  useEffect(() => {
+    if (!selectedGrade) return;
+    const isCurrentLocked =
+      (activePage === 'practice' && portalLocks.practiceLocked) ||
+      (activePage === 'notes' && portalLocks.notesLocked) ||
+      (activePage === 'worksheets' && portalLocks.worksheetsLocked);
+    if (!isCurrentLocked) return;
+    if (!portalLocks.practiceLocked) {
+      onChangePage('practice');
+    } else if (!portalLocks.notesLocked) {
+      onChangePage('notes');
+    } else if (!portalLocks.worksheetsLocked) {
+      onChangePage('worksheets');
+    }
+  }, [
+    selectedGrade,
+    activePage,
+    portalLocks.practiceLocked,
+    portalLocks.notesLocked,
+    portalLocks.worksheetsLocked,
+    onChangePage,
+  ]);
+
+  useEffect(() => {
+    if (selectedGrade && activePage === 'notes' && linkedStudent && !portalLocks.notesLocked) {
       trackNotesViewOncePerGrade(gradeLevel, gradeConfig.label);
     }
-  }, [selectedGrade, activePage, gradeLevel, gradeConfig.label, linkedStudent]);
+  }, [selectedGrade, activePage, gradeLevel, gradeConfig.label, linkedStudent, portalLocks.notesLocked]);
 
   const handleSelectGradeCard = (grade: GradeLevel) => {
     if (linkedStudent) {
@@ -722,6 +764,9 @@ export function ParentPortalView({
           gradeLevel={gradeLevel}
           selectedStrandId={selectedStrandFilter}
           weakStrandIds={linkedWeakStrandIds}
+          disabledStrandIds={portalLocks.disabledWorksheetStrands}
+          allWorksheetsDisabled={portalLocks.allWorksheetsFlag}
+          notesDisabled={portalLocks.notesLocked}
           onSelectStrand={(strandId) => setSelectedStrandFilter(strandId)}
           onOpenNotesForStrand={(strandId) => {
             setSelectedStrandFilter(strandId);
@@ -731,7 +776,7 @@ export function ParentPortalView({
         />
       )}
 
-      {/* PAGE 1: PRACTICE GAMES */}
+      {/* PAGE 2: PRACTICE GAMES */}
       {activePage === 'practice' && (
         <InteractivePracticeDeck
           gradeLevel={gradeLevel}
@@ -742,35 +787,47 @@ export function ParentPortalView({
           effectiveStrandFilter={effectivePracticeFilter}
           weakStrandSet={weakStrandSet}
           weakStrandIds={linkedWeakStrandIds}
+          disabledActivities={portalLocks.disabledActivities}
           hideHeader={true}
         />
       )}
 
       {/* PAGE 3: REVISION NOTES (Summary Notes, Vocabulary, Checklist) */}
-      {activePage === 'notes' && (
-        <RevisionGuideView
-          gradeLevel={gradeLevel}
-          onChangeGradeLevel={(g) => onSelectGrade(g)}
-          externalWeakStrandIds={linkedWeakStrandIds}
-          selectedStrandFilter={
-            selectedStrandFilter === 'all' && priorityFocusEnabled && linkedWeakStrandIds.length > 0
-              ? 'weak_only'
-              : selectedStrandFilter
-          }
-          onChangeStrandFilter={(nextFilter) => {
-            if (nextFilter === 'all') {
-              setPriorityFocusEnabled(false);
-            } else if (nextFilter === 'weak_only') {
-              setPriorityFocusEnabled(true);
+      {activePage === 'notes' &&
+        (portalLocks.notesLocked ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-2">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+              <Lock className="h-5 w-5" />
+            </div>
+            <h3 className="text-base font-bold text-slate-900">Revision Notes Locked by Teacher</h3>
+            <p className="mx-auto max-w-md text-xs text-slate-600">
+              Your teacher has locked Revision Notes for your account right now. Check Practice Games or Worksheets, or ask your teacher to unlock this section.
+            </p>
+          </div>
+        ) : (
+          <RevisionGuideView
+            gradeLevel={gradeLevel}
+            onChangeGradeLevel={(g) => onSelectGrade(g)}
+            externalWeakStrandIds={linkedWeakStrandIds}
+            selectedStrandFilter={
+              selectedStrandFilter === 'all' && priorityFocusEnabled && linkedWeakStrandIds.length > 0
+                ? 'weak_only'
+                : selectedStrandFilter
             }
-            setSelectedStrandFilter(nextFilter);
-          }}
-          checkedChecklistIds={checkedChecklistIds}
-          onToggleChecklistItem={handleToggleChecklistItem}
-          isParentMode={true}
-          externalTabRequest={revisionTabRequest}
-        />
-      )}
+            onChangeStrandFilter={(nextFilter) => {
+              if (nextFilter === 'all') {
+                setPriorityFocusEnabled(false);
+              } else if (nextFilter === 'weak_only') {
+                setPriorityFocusEnabled(true);
+              }
+              setSelectedStrandFilter(nextFilter);
+            }}
+            checkedChecklistIds={checkedChecklistIds}
+            onToggleChecklistItem={handleToggleChecklistItem}
+            isParentMode={true}
+            externalTabRequest={revisionTabRequest}
+          />
+        ))}
 
       {linkedWeakStrandIds.length > 0 && linkedStudent && !linkedStudent.isTeacherPreview && (
         <div className="no-print rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 space-y-2.5">

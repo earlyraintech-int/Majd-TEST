@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Clock,
   Cpu,
   Delete,
   Eye,
@@ -12,6 +13,7 @@ import {
   Layers,
   LayoutGrid,
   Lightbulb,
+  Lock,
   Play,
   Puzzle,
   RotateCcw,
@@ -29,7 +31,7 @@ import {
 import { useSpeech } from '../context/SpeechContext';
 import { GRADE_SORTER_CHALLENGES, SorterChallenge } from '../data/practiceChallenges';
 import { isStemLabSupportedGrade } from '../data/stemLabTasks';
-import { GradeLevel, Question, StrandId, StrandInfo, VocabularyTerm } from '../types/assessment';
+import { GradeLevel, PortalControlActivityId, Question, StrandId, StrandInfo, VocabularyTerm } from '../types/assessment';
 import {
   addKidStars,
   getBeatClockBest,
@@ -65,6 +67,7 @@ interface InteractivePracticeDeckProps {
   weakStrandSet: Set<StrandId>;
   weakStrandIds?: StrandId[];
   hideHeader?: boolean;
+  disabledActivities?: PortalControlActivityId[];
 }
 
 function shuffleArray<T>(items: T[]): T[] {
@@ -86,9 +89,17 @@ export function InteractivePracticeDeck({
   weakStrandSet,
   weakStrandIds = [],
   hideHeader = false,
+  disabledActivities = [],
 }: InteractivePracticeDeckProps) {
   const [mode, setMode] = useState<PracticeMode>('flashcards');
   const supportsStemLab = isStemLabSupportedGrade(gradeLevel);
+
+  const disabledActivitySet = useMemo(() => new Set<PortalControlActivityId>(disabledActivities), [disabledActivities]);
+  const unlockedModes = useMemo<PracticeMode[]>(() => {
+    const base: PracticeMode[] = ['flashcards', 'match', 'sorter', 'challenge', 'beatclock', 'scramble'];
+    if (supportsStemLab) base.push('stemlab');
+    return base.filter((m) => !disabledActivitySet.has(m));
+  }, [supportsStemLab, disabledActivitySet]);
 
   const weakPriorityRank = useMemo(() => {
     const rankMap = new Map<StrandId, number>();
@@ -97,10 +108,12 @@ export function InteractivePracticeDeck({
   }, [weakStrandIds]);
 
   useEffect(() => {
-    if (!supportsStemLab && mode === 'stemlab') {
-      setMode('flashcards');
+    if ((!supportsStemLab && mode === 'stemlab') || disabledActivitySet.has(mode)) {
+      if (unlockedModes.length > 0 && unlockedModes[0] !== mode) {
+        setMode(unlockedModes[0]);
+      }
     }
-  }, [supportsStemLab, mode]);
+  }, [supportsStemLab, mode, disabledActivitySet, unlockedModes]);
 
   // -------------------------------------------------------------------------
   // Filtered Vocabulary & Questions matching the active Strand/Weakness Filter
@@ -158,13 +171,22 @@ export function InteractivePracticeDeck({
   // -------------------------------------------------------------------------
   // MODE 1: Flashcards Studio State
   // -------------------------------------------------------------------------
+  const MIN_FLASHCARD_STUDY_MS = 4000;
+
   const [cardQueue, setCardQueue] = useState<VocabularyTerm[]>(activeVocabulary);
   const [cardIdx, setCardIdx] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
+  const [hasFlippedCurrentCard, setHasFlippedCurrentCard] = useState(false);
   const [masteredTerms, setMasteredTerms] = useState<string[]>([]);
+  const [studiedTerms, setStudiedTerms] = useState<string[]>([]);
+  const [flashcardStarNotice, setFlashcardStarNotice] = useState('');
+  const [deckCompletionOutcome, setDeckCompletionOutcome] = useState<'none' | 'earned' | 'too_fast' | 'already_rewarded'>('none');
   const [flashcardView, setFlashcardView] = useState<'single' | 'grid'>('single');
   const [pictureQuiz, setPictureQuiz] = useState(false);
   const [gridFlippedTerms, setGridFlippedTerms] = useState<Record<string, boolean>>({});
+  const cardShownAtRef = useRef<number>(Date.now());
+  const rewardedFlashcardTermsRef = useRef<Set<string>>(new Set());
+  const rewardedFlashcardDecksRef = useRef<Set<string>>(new Set());
 
   // Shared Browser Web Speech API Voice Reader
   const {
@@ -180,8 +202,13 @@ export function InteractivePracticeDeck({
     setCardQueue(activeVocabulary);
     setCardIdx(0);
     setIsFlipped(false);
+    setHasFlippedCurrentCard(false);
     setMasteredTerms([]);
+    setStudiedTerms([]);
+    setFlashcardStarNotice('');
+    setDeckCompletionOutcome('none');
     setGridFlippedTerms({});
+    cardShownAtRef.current = Date.now();
     return () => {
       stopSpeaking();
     };
@@ -230,6 +257,12 @@ export function InteractivePracticeDeck({
     stopSpeaking,
   ]);
 
+  useEffect(() => {
+    if (mode !== 'flashcards' || flashcardView !== 'single') return;
+    cardShownAtRef.current = Date.now();
+    setHasFlippedCurrentCard(false);
+  }, [mode, flashcardView, cardIdx, currentCard?.term, cardQueue.length]);
+
   const handleToggleSpeak = () => {
     if (isFlashcardSpeaking) {
       stopSpeaking();
@@ -240,31 +273,87 @@ export function InteractivePracticeDeck({
 
   const handleMarkCardGotIt = () => {
     if (!currentCard) return;
+
+    const elapsedMs = Date.now() - cardShownAtRef.current;
+    const studiedThisCard = hasFlippedCurrentCard && elapsedMs >= MIN_FLASHCARD_STUDY_MS;
+    const nextStudiedTerms =
+      studiedThisCard && !studiedTerms.includes(currentCard.term)
+        ? [...studiedTerms, currentCard.term]
+        : studiedTerms;
+
+    if (studiedThisCard && !studiedTerms.includes(currentCard.term)) {
+      setStudiedTerms(nextStudiedTerms);
+    }
+
     if (!masteredTerms.includes(currentCard.term)) {
       setMasteredTerms((prev) => [...prev, currentCard.term]);
     }
+
     const nextQueue = cardQueue.filter((_, i) => i !== cardIdx);
+    const termKey = `${gradeLevel}:${currentCard.term}`;
+    const deckKey = `${gradeLevel}:${effectiveStrandFilter}`;
+
     if (nextQueue.length === 0) {
-      addKidStars(3);
-      playCelebrationFanfare();
-      void recordStudentPortalActivity({
-        activityType: 'flashcard',
-        summary: `Completed ${gradeLabel} Flashcards (${activeVocabulary.length} terms)`,
-        gradeLevel,
-        starsDelta: 3,
-      });
+      const requiredStudiedCount = Math.max(1, Math.ceil(activeVocabulary.length * 0.8));
+      const alreadyRewardedDeck = rewardedFlashcardDecksRef.current.has(deckKey);
+
+      if (nextStudiedTerms.length >= requiredStudiedCount && studiedThisCard && !alreadyRewardedDeck) {
+        rewardedFlashcardDecksRef.current.add(deckKey);
+        addKidStars(3);
+        playCelebrationFanfare();
+        setDeckCompletionOutcome('earned');
+        setFlashcardStarNotice('');
+        void recordStudentPortalActivity({
+          activityType: 'flashcard',
+          summary: `Completed ${gradeLabel} Flashcards (${activeVocabulary.length} terms)`,
+          gradeLevel,
+          starsDelta: 3,
+        });
+      } else if (alreadyRewardedDeck) {
+        setDeckCompletionOutcome('already_rewarded');
+        setFlashcardStarNotice('');
+        void recordStudentPortalActivity({
+          activityType: 'flashcard',
+          summary: `Reviewed ${gradeLabel} Flashcards (${activeVocabulary.length} terms)`,
+          gradeLevel,
+          starsDelta: 0,
+        });
+      } else {
+        setDeckCompletionOutcome('too_fast');
+        setFlashcardStarNotice('');
+        void recordStudentPortalActivity({
+          activityType: 'flashcard',
+          summary: `Skimmed ${gradeLabel} Flashcards (moved too quickly, 0 stars)`,
+          gradeLevel,
+          starsDelta: 0,
+        });
+      }
+    } else if (studiedThisCard) {
+      if (!rewardedFlashcardTermsRef.current.has(termKey)) {
+        rewardedFlashcardTermsRef.current.add(termKey);
+        addKidStars(1);
+        playHappyDing();
+      }
+      setFlashcardStarNotice('');
     } else {
-      addKidStars(1);
-      playHappyDing();
+      setFlashcardStarNotice(
+        !hasFlippedCurrentCard
+          ? 'No star earned — flip the card to read the meaning and study for 4 seconds first.'
+          : 'Moved too quickly — spend at least 4 seconds studying a card to earn a star.',
+      );
     }
+
     setCardQueue(nextQueue);
     setCardIdx((prev) => (nextQueue.length > 0 ? prev % nextQueue.length : 0));
     setIsFlipped(false);
+    setHasFlippedCurrentCard(false);
   };
 
   const handleReviewCardAgain = () => {
     if (!currentCard) return;
     setIsFlipped(false);
+    setHasFlippedCurrentCard(false);
+    setFlashcardStarNotice('');
     if (cardQueue.length <= 1) return;
     const remaining = cardQueue.filter((_, i) => i !== cardIdx);
     const insertPos = Math.min(cardIdx + 2, remaining.length);
@@ -282,18 +371,27 @@ export function InteractivePracticeDeck({
     const source = remaining.length > 0 ? remaining : activeVocabulary;
     if (remaining.length === 0) {
       setMasteredTerms([]);
+      setStudiedTerms([]);
+      setDeckCompletionOutcome('none');
     }
     setCardQueue(shuffleArray(source));
     setCardIdx(0);
     setIsFlipped(false);
+    setHasFlippedCurrentCard(false);
+    setFlashcardStarNotice('');
   };
 
   const handleResetDeck = () => {
     setCardQueue(activeVocabulary);
     setCardIdx(0);
     setIsFlipped(false);
+    setHasFlippedCurrentCard(false);
     setMasteredTerms([]);
+    setStudiedTerms([]);
+    setFlashcardStarNotice('');
+    setDeckCompletionOutcome('none');
     setGridFlippedTerms({});
+    cardShownAtRef.current = Date.now();
   };
 
   // -------------------------------------------------------------------------
@@ -810,97 +908,137 @@ export function InteractivePracticeDeck({
         <div className={hideHeader ? 'contents' : 'flex flex-wrap items-center gap-2'}>
           <button
             type="button"
+            disabled={disabledActivitySet.has('flashcards')}
+            title={disabledActivitySet.has('flashcards') ? 'Locked by teacher' : undefined}
             onClick={() => setMode('flashcards')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              mode === 'flashcards'
-                ? 'border-[#0284C7] bg-[#0284C7] text-white'
-                : 'border-sky-200 bg-sky-50 text-sky-900 hover:border-sky-400 hover:bg-sky-100'
+              disabledActivitySet.has('flashcards')
+                ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
+                : mode === 'flashcards'
+                  ? 'border-[#0284C7] bg-[#0284C7] text-white'
+                  : 'border-sky-200 bg-sky-50 text-sky-900 hover:border-sky-400 hover:bg-sky-100'
             }`}
           >
-            <Layers className="h-4 w-4 shrink-0" />
+            {disabledActivitySet.has('flashcards') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Layers className="h-4 w-4 shrink-0" />}
             <span>Flashcards</span>
           </button>
           <button
             type="button"
+            disabled={disabledActivitySet.has('match')}
+            title={disabledActivitySet.has('match') ? 'Locked by teacher' : undefined}
             onClick={() => setMode('match')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              mode === 'match'
-                ? 'border-[#059669] bg-[#059669] text-white'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:border-emerald-400 hover:bg-emerald-100'
+              disabledActivitySet.has('match')
+                ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
+                : mode === 'match'
+                  ? 'border-[#059669] bg-[#059669] text-white'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:border-emerald-400 hover:bg-emerald-100'
             }`}
           >
-            <Puzzle className="h-4 w-4 shrink-0" />
+            {disabledActivitySet.has('match') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Puzzle className="h-4 w-4 shrink-0" />}
             <span>Term Match</span>
           </button>
           <button
             type="button"
+            disabled={disabledActivitySet.has('sorter')}
+            title={disabledActivitySet.has('sorter') ? 'Locked by teacher' : undefined}
             onClick={() => setMode('sorter')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              mode === 'sorter'
-                ? 'border-[#D97706] bg-[#D97706] text-white'
-                : 'border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400 hover:bg-amber-100'
+              disabledActivitySet.has('sorter')
+                ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
+                : mode === 'sorter'
+                  ? 'border-[#D97706] bg-[#D97706] text-white'
+                  : 'border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400 hover:bg-amber-100'
             }`}
           >
-            <Sparkles className="h-4 w-4 shrink-0" />
+            {disabledActivitySet.has('sorter') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Sparkles className="h-4 w-4 shrink-0" />}
             <span>Category Sorter</span>
           </button>
           <button
             type="button"
+            disabled={disabledActivitySet.has('challenge')}
+            title={disabledActivitySet.has('challenge') ? 'Locked by teacher' : undefined}
             onClick={() => setMode('challenge')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              mode === 'challenge'
-                ? 'border-[#E11D48] bg-[#E11D48] text-white'
-                : 'border-rose-200 bg-rose-50 text-rose-900 hover:border-rose-400 hover:bg-rose-100'
+              disabledActivitySet.has('challenge')
+                ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
+                : mode === 'challenge'
+                  ? 'border-[#E11D48] bg-[#E11D48] text-white'
+                  : 'border-rose-200 bg-rose-50 text-rose-900 hover:border-rose-400 hover:bg-rose-100'
             }`}
           >
-            <Flame className="h-4 w-4 shrink-0" />
+            {disabledActivitySet.has('challenge') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Flame className="h-4 w-4 shrink-0" />}
             <span>Quick Challenge</span>
           </button>
           <button
             type="button"
+            disabled={disabledActivitySet.has('beatclock')}
+            title={disabledActivitySet.has('beatclock') ? 'Locked by teacher' : undefined}
             onClick={() => setMode('beatclock')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              mode === 'beatclock'
-                ? 'border-[#4F46E5] bg-[#4F46E5] text-white'
-                : 'border-indigo-200 bg-indigo-50 text-indigo-900 hover:border-indigo-400 hover:bg-indigo-100'
+              disabledActivitySet.has('beatclock')
+                ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
+                : mode === 'beatclock'
+                  ? 'border-[#4F46E5] bg-[#4F46E5] text-white'
+                  : 'border-indigo-200 bg-indigo-50 text-indigo-900 hover:border-indigo-400 hover:bg-indigo-100'
             }`}
           >
-            <Timer className="h-4 w-4 shrink-0" />
+            {disabledActivitySet.has('beatclock') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Timer className="h-4 w-4 shrink-0" />}
             <span>Beat the Clock</span>
           </button>
           <button
             type="button"
+            disabled={disabledActivitySet.has('scramble')}
+            title={disabledActivitySet.has('scramble') ? 'Locked by teacher' : undefined}
             onClick={() => setMode('scramble')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              mode === 'scramble'
-                ? 'border-[#0D9488] bg-[#0D9488] text-white'
-                : 'border-teal-200 bg-teal-50 text-teal-900 hover:border-teal-400 hover:bg-teal-100'
+              disabledActivitySet.has('scramble')
+                ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
+                : mode === 'scramble'
+                  ? 'border-[#0D9488] bg-[#0D9488] text-white'
+                  : 'border-teal-200 bg-teal-50 text-teal-900 hover:border-teal-400 hover:bg-teal-100'
             }`}
           >
-            <Wand2 className="h-4 w-4 shrink-0" />
+            {disabledActivitySet.has('scramble') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Wand2 className="h-4 w-4 shrink-0" />}
             <span>Word Scramble</span>
           </button>
           {supportsStemLab && (
             <button
               type="button"
+              disabled={disabledActivitySet.has('stemlab')}
+              title={disabledActivitySet.has('stemlab') ? 'Locked by teacher' : undefined}
               onClick={() => setMode('stemlab')}
               className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                mode === 'stemlab'
-                  ? 'border-[#0E7490] bg-[#0E7490] text-white'
-                  : 'border-cyan-200 bg-cyan-50 text-cyan-900 hover:border-cyan-400 hover:bg-cyan-100'
+                disabledActivitySet.has('stemlab')
+                  ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
+                  : mode === 'stemlab'
+                    ? 'border-[#0E7490] bg-[#0E7490] text-white'
+                    : 'border-cyan-200 bg-cyan-50 text-cyan-900 hover:border-cyan-400 hover:bg-cyan-100'
               }`}
             >
-              <Cpu className="h-4 w-4 shrink-0" />
+              {disabledActivitySet.has('stemlab') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Cpu className="h-4 w-4 shrink-0" />}
               <span>STEM Lab</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* ================================================================= */}
-      {/* MODE 1: PICTORIAL FLIP-CARD VOCABULARY STUDIO                     */}
-      {/* ================================================================= */}
-      {mode === 'flashcards' && activeVocabulary.length > 0 && (
+      {unlockedModes.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-2">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+            <Lock className="h-5 w-5" />
+          </div>
+          <h3 className="text-base font-bold text-slate-900">Practice Activities Locked by Teacher</h3>
+          <p className="mx-auto max-w-md text-xs text-slate-600">
+            Your teacher has temporarily locked the practice games for your account. Check Revision Notes or Worksheets, or ask your teacher when these activities open.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* ================================================================= */}
+          {/* MODE 1: PICTORIAL FLIP-CARD VOCABULARY STUDIO                     */}
+          {/* ================================================================= */}
+          {mode === 'flashcards' && activeVocabulary.length > 0 && (
         <div className="rounded-xl border border-sky-200 bg-white p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
             <div className="text-xs font-medium text-slate-600">
@@ -1105,7 +1243,14 @@ export function InteractivePracticeDeck({
 
                   <button
                     type="button"
-                    onClick={() => setIsFlipped((prev) => !prev)}
+                    onClick={() => {
+                      const next = !isFlipped;
+                      setIsFlipped(next);
+                      if (next) {
+                        setHasFlippedCurrentCard(true);
+                        setFlashcardStarNotice('');
+                      }
+                    }}
                     className="w-full min-h-[260px] p-6 sm:p-8 text-center flex flex-col items-center justify-center gap-4 hover:bg-slate-50/40 rounded-b-xl"
                   >
                     {!isFlipped ? (
@@ -1146,12 +1291,21 @@ export function InteractivePracticeDeck({
                   </button>
                 </div>
 
+                {flashcardStarNotice && (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span>{flashcardStarNotice}</span>
+                  </div>
+                )}
+
                 {/* Controls */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <button
                     type="button"
                     onClick={() => {
                       setIsFlipped(false);
+                      setHasFlippedCurrentCard(false);
+                      setFlashcardStarNotice('');
                       setCardIdx((prev) => (prev > 0 ? prev - 1 : cardQueue.length - 1));
                     }}
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
@@ -1181,17 +1335,46 @@ export function InteractivePracticeDeck({
                 </div>
               </>
             ) : (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 py-10 px-6 text-center space-y-3">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-400 text-amber-950">
-                  <Trophy className="h-7 w-7" />
+              <div
+                className={`rounded-xl border py-10 px-6 text-center space-y-3 ${
+                  deckCompletionOutcome === 'too_fast'
+                    ? 'border-amber-200 bg-amber-50/60'
+                    : 'border-emerald-200 bg-emerald-50/60'
+                }`}
+              >
+                <div
+                  className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl ${
+                    deckCompletionOutcome === 'too_fast'
+                      ? 'bg-amber-200 text-amber-900'
+                      : 'bg-amber-400 text-amber-950'
+                  }`}
+                >
+                  {deckCompletionOutcome === 'too_fast' ? (
+                    <Clock className="h-7 w-7" />
+                  ) : (
+                    <Trophy className="h-7 w-7" />
+                  )}
                 </div>
                 <div className="text-xl font-bold text-slate-900">
-                  Yay! All {activeVocabulary.length} {gradeLabel} Terms Mastered!
+                  {deckCompletionOutcome === 'too_fast'
+                    ? `Finished ${activeVocabulary.length} ${gradeLabel} Flashcards`
+                    : `Yay! All ${activeVocabulary.length} ${gradeLabel} Terms Mastered!`}
                 </div>
-                <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-700">
-                  <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
-                  <span>+3 Bonus Stars Earned!</span>
-                </p>
+                {deckCompletionOutcome === 'earned' ? (
+                  <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-700">
+                    <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                    <span>+3 Bonus Stars Earned!</span>
+                  </p>
+                ) : deckCompletionOutcome === 'already_rewarded' ? (
+                  <p className="text-xs font-medium text-slate-600">
+                    Deck reviewed again — completion stars were already awarded for this session.
+                  </p>
+                ) : (
+                  <p className="mx-auto max-w-md text-xs font-medium leading-relaxed text-amber-900">
+                    No bonus stars earned because you moved through the flashcards too quickly. Flip each card and spend
+                    at least 4 seconds reading its meaning to score stars.
+                  </p>
+                )}
                 <div>
                   <button
                     type="button"
@@ -2164,6 +2347,8 @@ export function InteractivePracticeDeck({
       {/* ================================================================= */}
       {mode === 'stemlab' && supportsStemLab && (
         <StemLabView gradeLevel={gradeLevel} gradeLabel={gradeLabel} />
+      )}
+        </>
       )}
     </div>
   );

@@ -294,6 +294,14 @@
           "type": "array",
           "description": "Ordered Pre-Test / latest weak strand IDs (max 6 items, weakest first) for automatic Weak-Topic Focus at home."
         },
+        "disabledActivities": {
+          "type": "array",
+          "description": "Practice games or portal sections disabled by the teacher for this student (max 9 items)."
+        },
+        "disabledWorksheetStrands": {
+          "type": "array",
+          "description": "Topic worksheet strand IDs disabled by the teacher for this student (max 36 items)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
