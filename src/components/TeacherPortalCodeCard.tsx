@@ -88,7 +88,7 @@ export function TeacherPortalCodeCard({
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-indigo-900/80">
-                Preview Grades 1–6 games, STEM Lab, notes, and worksheets without counting toward student usage or Top 5 ranks.
+                Preview Grades 1–6 games, STEM Lab, notes, and worksheets without counting toward student usage or leaderboard ranks.
               </p>
             </div>
           </div>
@@ -161,7 +161,7 @@ export function TeacherPortalCodeCard({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-600">
-              Enter this code on the Learner Portal to unlock and test any class (Grades 1–6). Visits, stars, and activities in Teacher Preview Mode are never saved to student logs or the Top 5 leaderboard.
+              Enter this code on the Learner Portal to unlock and test any class (Grades 1–6). Visits, stars, and activities in Teacher Preview Mode are never saved to student logs or the Student Stars leaderboard.
             </p>
           </div>
         </div>

@@ -391,7 +391,7 @@
         },
         "leaders": {
           "type": "array",
-          "description": "Top students ranked by platform usage and stars (max 10 items, no entry codes)."
+          "description": "All tracked students ranked by stars earned (max 500 items, no entry codes)."
         },
         "recentVisitors": {
           "type": "array",

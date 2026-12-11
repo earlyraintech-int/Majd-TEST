@@ -299,7 +299,7 @@ service cloud.firestore {
         ])
         && data.active is bool
         && data.totalTrackedStudents is int && data.totalTrackedStudents >= 0 && data.totalTrackedStudents <= 5000
-        && data.leaders is list && data.leaders.size() <= 10
+        && data.leaders is list && data.leaders.size() <= 500
         && (data.leaders.size() == 0 || isValidSpotlightLeaderEntry(data.leaders[0]))
         && data.recentVisitors is list && data.recentVisitors.size() <= 8
         && (data.recentVisitors.size() == 0 || isValidSpotlightLeaderEntry(data.recentVisitors[0]))

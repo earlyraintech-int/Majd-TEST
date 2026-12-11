@@ -7,6 +7,7 @@ import { ParentPage, ParentPortalView } from './components/ParentPortalView';
 import { RevisionGuideView } from './components/RevisionGuideView';
 import { BrowserVoiceBar } from './components/SpeakButton';
 import { StudentInviteNotesView } from './components/StudentInviteNotesView';
+import { StudentStarsView } from './components/StudentStarsView';
 import { WeaknessAnalyticsView } from './components/WeaknessAnalyticsView';
 import { SpeechProvider, useSpeech } from './context/SpeechContext';
 import { getGradeConfig } from './data/grades';
@@ -39,7 +40,7 @@ import {
 } from './types/assessment';
 import { getStudentGradeLevel } from './utils/analytics';
 
-type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class' | 'invite_notes';
+type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class' | 'stars' | 'invite_notes';
 
 function isTeacherRouteFromLocation(): boolean {
   if (typeof window === 'undefined') return false;
@@ -624,6 +625,17 @@ function AppShell() {
               </button>
               <button
                 type="button"
+                onClick={() => setActiveRoute('stars')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'stars'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Student Stars
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveRoute('invite_notes')}
                 className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                   activeRoute === 'invite_notes'
@@ -697,6 +709,15 @@ function AppShell() {
               }`}
             >
               Class Overview
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveRoute('stars')}
+              className={`py-1 whitespace-nowrap shrink-0 ${
+                activeRoute === 'stars' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
+              }`}
+            >
+              Student Stars
             </button>
             <button
               type="button"
@@ -801,6 +822,7 @@ function AppShell() {
             {!isKioskMode &&
               adminMode &&
               activeRoute !== 'invite_notes' &&
+              activeRoute !== 'stars' &&
               gradeStudents.length === 0 &&
               activeGradeConfig.sampleStudents.length > 0 && (
               <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4">
@@ -895,6 +917,18 @@ function AppShell() {
                 onSaveTeacherCode={handleSaveTeacherPortalCode}
                 onToggleTeacherCodeActive={handleToggleTeacherPortalCodeActive}
                 onOpenLearnerPortal={navigateToParentHome}
+              />
+            )}
+
+            {!isKioskMode && activeRoute === 'stars' && (
+              <StudentStarsView
+                students={students}
+                onUpdateStudentStars={handleUpdateStudentStars}
+                onInspectStudent={(studentId, studentGrade) => {
+                  setActiveGrade(studentGrade);
+                  setActiveStudentId(studentId);
+                  setActiveRoute('analytics');
+                }}
               />
             )}
 

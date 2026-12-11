@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { Clock, Medal, Star, Trophy, X } from 'lucide-react';
-import { PortalSpotlightData, PortalSpotlightEntry } from '../types/assessment';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Clock, Medal, Search, Star, Trophy, X } from 'lucide-react';
+import { getGradeConfig } from '../data/grades';
+import { GradeLevel, PortalSpotlightData, PortalSpotlightEntry } from '../types/assessment';
 
 interface PortalSpotlightModalProps {
   isOpen: boolean;
@@ -11,11 +12,12 @@ interface PortalSpotlightModalProps {
 }
 
 const AUTO_CLOSE_SECONDS = 60;
+const GRADE_OPTIONS: GradeLevel[] = ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6'];
 
-function getRankBadgeStyle(index: number): string {
-  if (index === 0) return 'bg-amber-400 text-amber-950 border-amber-500';
-  if (index === 1) return 'bg-slate-200 text-slate-800 border-slate-300';
-  if (index === 2) return 'bg-orange-200 text-orange-950 border-orange-300';
+function getRankBadgeStyle(rank: number): string {
+  if (rank === 1) return 'bg-amber-400 text-amber-950 border-amber-500';
+  if (rank === 2) return 'bg-slate-200 text-slate-800 border-slate-300';
+  if (rank === 3) return 'bg-orange-200 text-orange-950 border-orange-300';
   return 'bg-slate-100 text-slate-700 border-slate-200';
 }
 
@@ -30,26 +32,26 @@ const GRADE_CLASS_BADGE: Record<string, string> = {
 
 function LeaderRow({
   entry,
-  index,
+  rank,
   isCurrentStudent,
 }: {
   entry: PortalSpotlightEntry;
-  index: number;
+  rank: number;
   isCurrentStudent: boolean;
 }) {
   const classBadgeTone = GRADE_CLASS_BADGE[entry.gradeLevel] ?? 'border-slate-200 bg-slate-100 text-slate-800';
 
   return (
     <div
-      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 transition-colors ${
+      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
         isCurrentStudent ? 'border-emerald-300 bg-emerald-50/80' : 'border-slate-200 bg-white'
       }`}
     >
       <div className="flex min-w-0 items-center gap-3">
         <div
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border font-mono-tabular text-xs font-bold ${getRankBadgeStyle(index)}`}
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border font-mono-tabular text-xs font-bold ${getRankBadgeStyle(rank)}`}
         >
-          {index === 0 ? <Trophy className="h-4 w-4" /> : index < 3 ? <Medal className="h-4 w-4" /> : `#${index + 1}`}
+          {rank === 1 ? <Trophy className="h-4 w-4" /> : rank <= 3 ? <Medal className="h-4 w-4" /> : `#${rank}`}
         </div>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -69,9 +71,17 @@ function LeaderRow({
       </div>
 
       <div className="shrink-0 text-right">
-        <div className="inline-flex items-center gap-1 text-sm font-bold text-amber-700 font-mono-tabular">
-          <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
-          <span>{entry.starsEarned}</span>
+        <div
+          className={`inline-flex items-center gap-1 text-sm font-bold font-mono-tabular ${
+            entry.starsEarned > 0 ? 'text-amber-700' : 'text-slate-400'
+          }`}
+        >
+          <Star
+            className={`h-4 w-4 ${
+              entry.starsEarned > 0 ? 'fill-amber-400 text-amber-500' : 'text-slate-300'
+            }`}
+          />
+          <span>{entry.starsEarned.toLocaleString()}</span>
         </div>
       </div>
     </div>
@@ -86,29 +96,22 @@ export function PortalSpotlightModal({
   onClose,
 }: PortalSpotlightModalProps) {
   const [secondsLeft, setSecondsLeft] = useState(AUTO_CLOSE_SECONDS);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [gradeFilter, setGradeFilter] = useState<'all' | GradeLevel>('all');
   const onCloseRef = useRef(onClose);
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 
+  const isBrowsingFiltered = Boolean(searchQuery.trim() || gradeFilter !== 'all');
+
   useEffect(() => {
-    if (!isOpen) return undefined;
-    setSecondsLeft(AUTO_CLOSE_SECONDS);
-
-    const interval = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    const timeout = window.setTimeout(() => {
-      onCloseRef.current();
-    }, AUTO_CLOSE_SECONDS * 1000);
+    if (!isOpen) {
+      setSearchQuery('');
+      setGradeFilter('all');
+      return undefined;
+    }
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -118,15 +121,69 @@ export function PortalSpotlightModal({
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
-      window.clearInterval(interval);
-      window.clearTimeout(timeout);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    setSecondsLeft(AUTO_CLOSE_SECONDS);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || isBrowsingFiltered) return undefined;
+
+    const interval = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          onCloseRef.current();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [isOpen, isBrowsingFiltered]);
+
+  const allLeaders = useMemo(() => data?.leaders ?? [], [data]);
+
+  const rankByStudentId = useMemo(() => {
+    const map = new Map<string, number>();
+    allLeaders.forEach((entry, idx) => {
+      map.set(entry.studentId, idx + 1);
+    });
+    return map;
+  }, [allLeaders]);
+
+  const currentStudentEntry = useMemo(() => {
+    if (!currentStudentId) return null;
+    const entry = allLeaders.find((e) => e.studentId === currentStudentId);
+    if (!entry) return null;
+    return {
+      entry,
+      rank: rankByStudentId.get(entry.studentId) ?? 1,
+    };
+  }, [allLeaders, currentStudentId, rankByStudentId]);
+
+  const filteredLeaders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allLeaders.filter((entry) => {
+      if (gradeFilter !== 'all' && entry.gradeLevel !== gradeFilter) return false;
+      if (q) {
+        const nameMatch = entry.firstName.toLowerCase().includes(q);
+        const classMatch = entry.classSection.toLowerCase().includes(q);
+        if (!nameMatch && !classMatch) return false;
+      }
+      return true;
+    });
+  }, [allLeaders, gradeFilter, searchQuery]);
+
   if (!isOpen) return null;
 
-  const leaders = (data?.leaders ?? []).slice(0, 5);
   const progressPercent = Math.max(0, Math.min(100, Math.round((secondsLeft / AUTO_CLOSE_SECONDS) * 100)));
 
   return (
@@ -157,15 +214,22 @@ export function PortalSpotlightModal({
               <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-200">
                 Majd International School · All Classes (Grades 1–6)
               </div>
-              <h2 id="portal-spotlight-title" className="text-lg font-bold tracking-tight text-white sm:text-xl">
-                Top 5 Overall Students
-              </h2>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 id="portal-spotlight-title" className="text-lg font-bold tracking-tight text-white sm:text-xl">
+                  All Students Stars
+                </h2>
+                {!loading && allLeaders.length > 0 && (
+                  <span className="rounded-md bg-white/15 px-2 py-0.5 font-mono-tabular text-xs font-semibold text-sky-100">
+                    {allLeaders.length} {allLeaders.length === 1 ? 'Student' : 'Students'}
+                  </span>
+                )}
+              </div>
             </div>
 
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close top learners popup"
+              aria-label="Close student stars popup"
               className="rounded-lg bg-white/10 p-2 text-white transition-colors hover:bg-white/20 shrink-0"
             >
               <X className="h-4 w-4" />
@@ -173,30 +237,80 @@ export function PortalSpotlightModal({
           </div>
         </div>
 
+        {/* Filter Bar + Your Rank Summary */}
+        {!loading && allLeaders.length > 0 && (
+          <div className="border-b border-slate-200 bg-white px-4 py-3 sm:px-6 space-y-2.5 shrink-0">
+            {currentStudentEntry && (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs">
+                <span className="font-semibold text-emerald-950">
+                  Your Ranking: <strong className="font-mono-tabular">#{currentStudentEntry.rank}</strong> of{' '}
+                  <span className="font-mono-tabular">{allLeaders.length}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 font-mono-tabular font-bold text-amber-700">
+                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                  <span>{currentStudentEntry.entry.starsEarned.toLocaleString()}</span>
+                </span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[160px]">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Find student or class..."
+                  aria-label="Filter students in leaderboard"
+                  className="min-h-[34px] w-full rounded-lg border border-slate-300 bg-white pr-2.5 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A6D] focus:outline-none"
+                />
+              </div>
+
+              <select
+                aria-label="Filter leaderboard by grade"
+                value={gradeFilter}
+                onChange={(e) => setGradeFilter(e.target.value as 'all' | GradeLevel)}
+                className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-800 focus:border-[#1E3A6D] focus:outline-none"
+              >
+                <option value="all">All Grades</option>
+                {GRADE_OPTIONS.map((g) => (
+                  <option key={g} value={g}>
+                    {getGradeConfig(g).label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+
         {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto bg-slate-50/70 p-4 sm:p-6">
+        <div className="flex-1 overflow-y-auto bg-slate-50/70 p-4 sm:p-5">
           {loading ? (
             <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm font-medium text-slate-600">
-              Loading most active learners...
+              Loading all student stars...
             </div>
-          ) : leaders.length === 0 ? (
+          ) : allLeaders.length === 0 ? (
             <div className="rounded-xl border border-sky-200 bg-white p-6 text-center space-y-2">
               <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
                 <Trophy className="h-5 w-5" />
               </div>
-              <h3 className="text-sm font-bold text-slate-900">Top 5 Overall Spotlight Ready!</h3>
+              <h3 className="text-sm font-bold text-slate-900">Student Stars Board Ready!</h3>
               <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-600">
                 Enter your entry code from your teacher slip and complete Practice Games, Worksheets, or Revision
-                Notes to rank among the Top 5 overall learners across the school.
+                Notes to earn stars and climb the school leaderboard.
               </p>
             </div>
+          ) : filteredLeaders.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-xs font-medium text-slate-500">
+              No students match your current search or grade filter.
+            </div>
           ) : (
-            <div className="space-y-2.5">
-              {leaders.map((entry, idx) => (
+            <div className="space-y-2">
+              {filteredLeaders.map((entry) => (
                 <LeaderRow
                   key={entry.studentId}
                   entry={entry}
-                  index={idx}
+                  rank={rankByStudentId.get(entry.studentId) ?? 1}
                   isCurrentStudent={Boolean(currentStudentId && currentStudentId === entry.studentId)}
                 />
               ))}
@@ -209,16 +323,20 @@ export function PortalSpotlightModal({
           <div className="h-1 w-full bg-slate-100">
             <div
               className="h-full bg-[#0284C7] transition-all duration-1000 ease-linear"
-              style={{ width: `${progressPercent}%` }}
+              style={{ width: `${isBrowsingFiltered ? 100 : progressPercent}%` }}
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 sm:px-6">
             <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
               <Clock className="h-3.5 w-3.5 text-[#0284C7]" />
-              <span>
-                Closes automatically in{' '}
-                <strong className="font-mono-tabular text-slate-900">{secondsLeft}s</strong>
-              </span>
+              {isBrowsingFiltered ? (
+                <span>Auto-close paused while filtering</span>
+              ) : (
+                <span>
+                  Closes automatically in{' '}
+                  <strong className="font-mono-tabular text-slate-900">{secondsLeft}s</strong>
+                </span>
+              )}
             </div>
 
             <button

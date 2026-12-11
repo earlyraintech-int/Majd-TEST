@@ -466,9 +466,7 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
             lastActivityLabel: typeof d.lastActivityLabel === 'string' ? d.lastActivityLabel : '',
             lastActivityAt: typeof d.lastActivityAt === 'string' ? d.lastActivityAt : '',
           };
-          if (starsEarned > 0) {
-            leadersByStudent.set(liveEntry.studentId, liveEntry);
-          }
+          leadersByStudent.set(liveEntry.studentId, liveEntry);
           if (portalVisits > 0) {
             visitorsByStudent.set(liveEntry.studentId, liveEntry);
           }
@@ -481,12 +479,13 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
   }
 
   const leaders = Array.from(leadersByStudent.values())
-    .filter((entry) => entry.starsEarned > 0)
     .sort((a, b) => {
       if (b.starsEarned !== a.starsEarned) return b.starsEarned - a.starsEarned;
-      return b.lastActivityAt.localeCompare(a.lastActivityAt);
+      const timeCmp = b.lastActivityAt.localeCompare(a.lastActivityAt);
+      if (timeCmp !== 0) return timeCmp;
+      return a.firstName.localeCompare(b.firstName);
     })
-    .slice(0, 5);
+    .slice(0, 500);
 
   const recentVisitors = Array.from(visitorsByStudent.values())
     .sort((a, b) => {

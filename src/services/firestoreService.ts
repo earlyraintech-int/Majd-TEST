@@ -176,7 +176,9 @@ function toSpotlightEntry(stats: StudentCodeStats): PortalSpotlightEntry | null 
 
 function compareSpotlightLeaders(a: PortalSpotlightEntry, b: PortalSpotlightEntry): number {
   if (b.starsEarned !== a.starsEarned) return b.starsEarned - a.starsEarned;
-  return b.lastActivityAt.localeCompare(a.lastActivityAt);
+  const timeCmp = b.lastActivityAt.localeCompare(a.lastActivityAt);
+  if (timeCmp !== 0) return timeCmp;
+  return a.firstName.localeCompare(b.firstName);
 }
 
 async function syncPortalSpotlightFromCodes(codes: Iterable<StudentCodeStats>): Promise<void> {
@@ -206,9 +208,9 @@ async function syncPortalSpotlightFromCodes(codes: Iterable<StudentCodeStats>): 
       }
     }
 
-    const entries = Array.from(byStudentId.values()).filter((entry) => entry.starsEarned > 0);
+    const entries = Array.from(byStudentId.values());
 
-    const leaders = [...entries].sort(compareSpotlightLeaders).slice(0, 5);
+    const leaders = [...entries].sort(compareSpotlightLeaders).slice(0, 500);
 
     const recentVisitors = entries
       .filter((entry) => entry.portalVisits > 0)
