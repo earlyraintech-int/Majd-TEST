@@ -8,6 +8,7 @@ import { RevisionGuideView } from './components/RevisionGuideView';
 import { BrowserVoiceBar } from './components/SpeakButton';
 import { StudentInviteNotesView } from './components/StudentInviteNotesView';
 import { StudentStarsView } from './components/StudentStarsView';
+import { StudentUsageAnalyticsView } from './components/StudentUsageAnalyticsView';
 import { WeaknessAnalyticsView } from './components/WeaknessAnalyticsView';
 import { SpeechProvider, useSpeech } from './context/SpeechContext';
 import { getGradeConfig } from './data/grades';
@@ -49,7 +50,7 @@ import {
 } from './types/assessment';
 import { getStudentGradeLevel } from './utils/analytics';
 
-type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class' | 'stars' | 'invite_notes';
+type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class' | 'stars' | 'usage' | 'invite_notes';
 
 function isTeacherRouteFromLocation(): boolean {
   if (typeof window === 'undefined') return false;
@@ -646,9 +647,9 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
-      {/* 3-Zone Top Bar Contract */}
+      {/* Clean 2-Row Teacher Header (Never Overflows Viewport) */}
       <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
@@ -666,83 +667,14 @@ function AppShell() {
             </span>
           </button>
 
-          {/* Zone 2: Nav Links or Student Station Label */}
-          {isKioskMode ? (
+          {/* Zone 2: Student Station Label (Kiosk Mode Only) */}
+          {isKioskMode && (
             <div className="hidden md:block text-xs font-medium text-slate-500 whitespace-nowrap">
               Student Test Station · {activeGradeConfig.label} ICT & STEM
             </div>
-          ) : (
-            <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
-              <button
-                type="button"
-                onClick={() => setActiveRoute('assessment')}
-                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                  activeRoute === 'assessment'
-                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Assessment
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveRoute('analytics')}
-                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                  activeRoute === 'analytics'
-                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Weakness Analytics
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveRoute('revision')}
-                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                  activeRoute === 'revision'
-                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Revision Guide
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveRoute('class')}
-                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                  activeRoute === 'class'
-                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Class Overview
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveRoute('stars')}
-                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                  activeRoute === 'stars'
-                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Student Stars
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveRoute('invite_notes')}
-                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                  activeRoute === 'invite_notes'
-                    ? 'border-[#1E3A6D] text-[#1E3A6D]'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Student Notes
-              </button>
-            </nav>
           )}
 
-          {/* Zone 3: 1 Primary Action */}
+          {/* Zone 3: Primary Action */}
           <div className="shrink-0">
             {isKioskMode ? (
               <button
@@ -765,64 +697,89 @@ function AppShell() {
           </div>
         </div>
 
-        {/* Mobile Nav Strip (Teacher Mode Only) */}
+        {/* Navigation Row directly below Brand Bar */}
         {!isKioskMode && (
-          <nav className="flex md:hidden items-center gap-4 overflow-x-auto border-t border-slate-100 px-4 py-2 text-xs font-medium">
-            <button
-              type="button"
-              onClick={() => setActiveRoute('assessment')}
-              className={`py-1 whitespace-nowrap shrink-0 ${
-                activeRoute === 'assessment' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
-              }`}
-            >
-              Assessment
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveRoute('analytics')}
-              className={`py-1 whitespace-nowrap shrink-0 ${
-                activeRoute === 'analytics' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
-              }`}
-            >
-              Weakness Analytics
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveRoute('revision')}
-              className={`py-1 whitespace-nowrap shrink-0 ${
-                activeRoute === 'revision' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
-              }`}
-            >
-              Revision Guide
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveRoute('class')}
-              className={`py-1 whitespace-nowrap shrink-0 ${
-                activeRoute === 'class' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
-              }`}
-            >
-              Class Overview
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveRoute('stars')}
-              className={`py-1 whitespace-nowrap shrink-0 ${
-                activeRoute === 'stars' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
-              }`}
-            >
-              Student Stars
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveRoute('invite_notes')}
-              className={`py-1 whitespace-nowrap shrink-0 ${
-                activeRoute === 'invite_notes' ? 'font-semibold text-[#1E3A6D]' : 'text-slate-600'
-              }`}
-            >
-              Student Notes
-            </button>
-          </nav>
+          <div className="border-t border-slate-100 bg-slate-50/70">
+            <nav className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-5 gap-y-1.5 px-4 py-2 text-xs sm:text-sm font-medium sm:px-6">
+              <button
+                type="button"
+                onClick={() => setActiveRoute('assessment')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'assessment'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D] font-semibold'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Assessment
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('analytics')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'analytics'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D] font-semibold'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Weakness Analytics
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('revision')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'revision'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D] font-semibold'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Revision Guide
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('class')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'class'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D] font-semibold'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Class Overview
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('stars')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'stars'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D] font-semibold'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Student Stars
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('usage')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'usage'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D] font-semibold'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Usage Analytics
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('invite_notes')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'invite_notes'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D] font-semibold'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Student Notes
+              </button>
+            </nav>
+          </div>
         )}
       </header>
 
@@ -917,6 +874,7 @@ function AppShell() {
               adminMode &&
               activeRoute !== 'invite_notes' &&
               activeRoute !== 'stars' &&
+              activeRoute !== 'usage' &&
               gradeStudents.length === 0 &&
               activeGradeConfig.sampleStudents.length > 0 && (
               <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4">
@@ -1019,6 +977,17 @@ function AppShell() {
               <StudentStarsView
                 students={students}
                 onUpdateStudentStars={handleUpdateStudentStars}
+                onInspectStudent={(studentId, studentGrade) => {
+                  setActiveGrade(studentGrade);
+                  setActiveStudentId(studentId);
+                  setActiveRoute('analytics');
+                }}
+              />
+            )}
+
+            {!isKioskMode && activeRoute === 'usage' && (
+              <StudentUsageAnalyticsView
+                students={students}
                 onInspectStudent={(studentId, studentGrade) => {
                   setActiveGrade(studentGrade);
                   setActiveStudentId(studentId);
