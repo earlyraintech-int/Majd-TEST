@@ -344,13 +344,14 @@ export function InteractivePracticeDeck({
       setMatchStreak((prev) => prev + 1);
       setSelectedTerm(null);
       setMatchWrongPair(null);
+      addKidStars(1);
       if (nextMatched.length === matchRoundTerms.length && matchRoundTerms.length > 0) {
         playCelebrationFanfare();
         void recordStudentPortalActivity({
           activityType: 'game',
           summary: `Finished ${gradeLabel} Term Match (${matchRoundTerms.length} pairs)`,
           gradeLevel,
-          starsDelta: 0,
+          starsDelta: Math.min(100, matchRoundTerms.length),
         });
       } else {
         playHappyDing();
@@ -1353,7 +1354,7 @@ export function InteractivePracticeDeck({
             <div>
               <h3 className="text-base font-semibold text-slate-900">Match Each Picture Term to Its Meaning</h3>
               <p className="mt-0.5 text-xs text-slate-600">
-                Tap a picture term on the left, then tap its matching meaning on the right to practice vocabulary.
+                Tap a picture term on the left, then tap its matching meaning on the right to earn stars!
               </p>
             </div>
             <div className="flex items-center gap-4 text-xs">
@@ -1384,7 +1385,11 @@ export function InteractivePracticeDeck({
               </div>
               <div className="text-xl font-bold text-slate-900">All {matchRoundTerms.length} Pairs Matched!</div>
               <p className="text-xs font-medium text-slate-600">
-                Finished in <span className="font-mono-tabular font-semibold text-slate-800">{matchAttempts}</span> tries! Practice mode — no stars awarded for matching.
+                Finished in <span className="font-mono-tabular font-semibold text-slate-800">{matchAttempts}</span> tries!
+              </p>
+              <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-700">
+                <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                <span>+{matchRoundTerms.length} Stars Earned!</span>
               </p>
               <div>
                 <button
