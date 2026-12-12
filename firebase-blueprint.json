@@ -302,6 +302,36 @@
           "type": "array",
           "description": "Topic worksheet strand IDs disabled by the teacher for this student (max 36 items)."
         },
+        "postScore": {
+          "type": "integer",
+          "description": "Latest or qualifying Post-Revision test score (0 to 18)."
+        },
+        "postTotal": {
+          "type": "integer",
+          "description": "Total questions in the Post-Revision test (18)."
+        },
+        "postPercentage": {
+          "type": "integer",
+          "description": "Post-Revision percentage score (0 to 100); 80% or above unlocks the learner portal."
+        },
+        "postDurationSeconds": {
+          "type": "integer",
+          "description": "Duration in seconds for the student's Post-Revision test attempt."
+        },
+        "postCompletedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "ISO timestamp when the Post-Revision test was completed."
+        },
+        "postAnswersMap": {
+          "type": "object",
+          "description": "Map of 18 Post-Revision question IDs to selected option indices (-1 to 3)."
+        },
+        "postBonusAwarded": {
+          "type": "boolean",
+          "description": "Whether the +50 extra stars reward for scoring 80%+ on the Post-Revision test has been granted."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

@@ -99,6 +99,7 @@ export function PortalSpotlightModal({
   const [searchQuery, setSearchQuery] = useState('');
   const [gradeFilter, setGradeFilter] = useState<'all' | GradeLevel>('all');
   const onCloseRef = useRef(onClose);
+  const secondsRef = useRef(AUTO_CLOSE_SECONDS);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -108,10 +109,15 @@ export function PortalSpotlightModal({
 
   useEffect(() => {
     if (!isOpen) {
+      secondsRef.current = AUTO_CLOSE_SECONDS;
+      setSecondsLeft(AUTO_CLOSE_SECONDS);
       setSearchQuery('');
       setGradeFilter('all');
       return undefined;
     }
+
+    secondsRef.current = AUTO_CLOSE_SECONDS;
+    setSecondsLeft(AUTO_CLOSE_SECONDS);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -126,22 +132,16 @@ export function PortalSpotlightModal({
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen) return undefined;
-    setSecondsLeft(AUTO_CLOSE_SECONDS);
-  }, [isOpen]);
-
-  useEffect(() => {
     if (!isOpen || isBrowsingFiltered) return undefined;
 
     const interval = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          onCloseRef.current();
-          return 0;
-        }
-        return prev - 1;
-      });
+      const next = Math.max(0, secondsRef.current - 1);
+      secondsRef.current = next;
+      setSecondsLeft(next);
+      if (next <= 0) {
+        window.clearInterval(interval);
+        onCloseRef.current();
+      }
     }, 1000);
 
     return () => {
@@ -320,12 +320,20 @@ export function PortalSpotlightModal({
 
         {/* Auto-Close Timer & Prominent Close Footer */}
         <div className="border-t border-slate-200 bg-white shrink-0">
-          <div className="h-1 w-full bg-slate-100">
-            <div
-              className="h-full bg-[#0284C7] transition-all duration-1000 ease-linear"
-              style={{ width: `${isBrowsingFiltered ? 100 : progressPercent}%` }}
+          <svg
+            viewBox="0 0 100 1"
+            preserveAspectRatio="none"
+            className="block h-1 w-full bg-slate-100"
+            aria-hidden="true"
+          >
+            <rect
+              x="0"
+              y="0"
+              width={isBrowsingFiltered ? 100 : progressPercent}
+              height="1"
+              fill="#0284C7"
             />
-          </div>
+          </svg>
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 sm:px-6">
             <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
               <Clock className="h-3.5 w-3.5 text-[#0284C7]" />

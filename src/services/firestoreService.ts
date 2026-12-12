@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   onSnapshot,
   query,
   serverTimestamp,
@@ -30,6 +31,8 @@ import {
 } from '../types/assessment';
 import { computeStudentWeakStrandIds, haveSameStrandIds } from '../utils/analytics';
 import {
+  POST_REVISION_PASS_BONUS_POINTS,
+  POST_REVISION_PASS_PERCENT,
   extractStudentFirstName,
   generateSimpleStudentCode,
   generateTeacherCheckCode,
@@ -119,10 +122,27 @@ function sanitizeGradeLevel(gradeLevel: unknown, section?: string): GradeLevel {
   return inferGradeFromSection(section);
 }
 
+function sanitizeAnswersMap(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length !== 18) return undefined;
+  const clean: Record<string, number> = {};
+  for (const [k, v] of entries) {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      clean[k] = Math.round(v);
+    } else {
+      return undefined;
+    }
+  }
+  return clean;
+}
+
 function parseStudentCodeDoc(codeId: string, data: Record<string, unknown>): StudentCodeStats {
   const classSection = typeof data.classSection === 'string' ? data.classSection : 'Grade 1A';
   const gradeLevel = sanitizeGradeLevel(data.gradeLevel, classSection);
   const readCount = (val: unknown) => (typeof val === 'number' && Number.isFinite(val) ? Math.max(0, val) : 0);
+  const readOptionalInt = (val: unknown) =>
+    typeof val === 'number' && Number.isFinite(val) ? Math.round(val) : undefined;
 
   return {
     code: typeof data.code === 'string' ? data.code : codeId,
@@ -143,7 +163,107 @@ function parseStudentCodeDoc(codeId: string, data: Record<string, unknown>): Stu
     weakStrandIds: sanitizeWeakStrandIds(data.weakStrandIds),
     disabledActivities: sanitizeDisabledActivities(data.disabledActivities),
     disabledWorksheetStrands: sanitizeDisabledWorksheetStrands(data.disabledWorksheetStrands),
+    postScore: readOptionalInt(data.postScore),
+    postTotal: readOptionalInt(data.postTotal),
+    postPercentage: readOptionalInt(data.postPercentage),
+    postDurationSeconds: readOptionalInt(data.postDurationSeconds),
+    postCompletedAt:
+      typeof data.postCompletedAt === 'string' && data.postCompletedAt.length >= 10
+        ? data.postCompletedAt
+        : undefined,
+    postAnswersMap: sanitizeAnswersMap(data.postAnswersMap),
+    postBonusAwarded: data.postBonusAwarded === true,
   };
+}
+
+const syncedPortalPostToStudentKeys = new Set<string>();
+const syncedStudentPostToCodeKeys = new Set<string>();
+
+async function syncPortalPassingPostAttemptToStudentRecord(params: {
+  uid: string;
+  studentId: string;
+  gradeLevel: GradeLevel;
+  attempt: AssessmentAttempt;
+}): Promise<void> {
+  const { uid, studentId, gradeLevel, attempt } = params;
+  const syncKey = `${studentId}:${attempt.completedAt}:${attempt.percentage}`;
+  if (syncedPortalPostToStudentKeys.has(syncKey)) return;
+  syncedPortalPostToStudentKeys.add(syncKey);
+
+  const answersMap = buildAnswersMap(attempt, gradeLevel);
+  const safeDuration = Math.max(1, Math.min(attempt.durationSeconds, 14400));
+  const safeCompletedAt = attempt.completedAt.slice(0, 40);
+  const studentRef = doc(db, 'students', studentId);
+  const attemptRef = doc(db, 'students', studentId, 'attempts', 'post');
+
+  try {
+    const existingAttempt = await getDoc(attemptRef);
+    if (existingAttempt.exists()) {
+      await updateDoc(attemptRef, {
+        score: attempt.score,
+        totalQuestions: attempt.totalQuestions,
+        percentage: attempt.percentage,
+        durationSeconds: safeDuration,
+        completedAt: safeCompletedAt,
+        answersMap,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(attemptRef, {
+        ownerUid: uid,
+        studentId,
+        gradeLevel,
+        phase: 'post',
+        score: attempt.score,
+        totalQuestions: attempt.totalQuestions,
+        percentage: attempt.percentage,
+        durationSeconds: safeDuration,
+        completedAt: safeCompletedAt,
+        answersMap,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await updateDoc(studentRef, {
+      postScore: attempt.score,
+      postTotal: attempt.totalQuestions,
+      postPercentage: attempt.percentage,
+      postDurationSeconds: safeDuration,
+      postCompletedAt: safeCompletedAt,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    syncedPortalPostToStudentKeys.delete(syncKey);
+    console.warn('Unable to sync portal Post-Revision score to student record:', err);
+  }
+}
+
+async function backfillStudentPostAttemptToCodeDoc(params: {
+  code: string;
+  gradeLevel: GradeLevel;
+  postAttempt: AssessmentAttempt;
+}): Promise<void> {
+  const { code, gradeLevel, postAttempt } = params;
+  const syncKey = `${code}:${postAttempt.completedAt}:${postAttempt.percentage}`;
+  if (syncedStudentPostToCodeKeys.has(syncKey)) return;
+  syncedStudentPostToCodeKeys.add(syncKey);
+
+  const answersMap = buildAnswersMap(postAttempt, gradeLevel);
+  try {
+    await updateDoc(doc(db, 'studentCodes', code), {
+      postScore: postAttempt.score,
+      postTotal: postAttempt.totalQuestions,
+      postPercentage: postAttempt.percentage,
+      postDurationSeconds: Math.max(1, Math.min(postAttempt.durationSeconds, 14400)),
+      postCompletedAt: postAttempt.completedAt.slice(0, 40),
+      postAnswersMap: answersMap,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    syncedStudentPostToCodeKeys.delete(syncKey);
+    console.warn('Unable to backfill Post-Revision status to student code:', err);
+  }
 }
 
 let lastSyncedSpotlightSignature = '';
@@ -441,6 +561,48 @@ export function subscribeStudentsFromFirestore(
             (rawStudentCode ? codesByCode.get(rawStudentCode) : undefined) ?? codesByStudentId.get(studentId);
           const effectiveCode = rawStudentCode ?? portalStats?.code;
 
+          // Sync Post-Revision Test status between studentCodes (portal) and students/attempts (teacher)
+          if (
+            portalStats &&
+            typeof portalStats.postPercentage === 'number' &&
+            portalStats.postPercentage >= 80 &&
+            portalStats.postCompletedAt &&
+            (!postAttempt || portalStats.postCompletedAt > postAttempt.completedAt)
+          ) {
+            const portalPostAttempt = reconstructAttempt(studentId, name, gradeLevel, classSection, 'post', {
+              gradeLevel,
+              score: portalStats.postScore,
+              totalQuestions: portalStats.postTotal ?? 18,
+              percentage: portalStats.postPercentage,
+              durationSeconds: portalStats.postDurationSeconds ?? 1,
+              completedAt: portalStats.postCompletedAt,
+              answersMap: portalStats.postAnswersMap ?? {},
+            });
+            postAttempt = portalPostAttempt;
+            if (isAdmin) {
+              const ownerUid = typeof data.ownerUid === 'string' && data.ownerUid ? data.ownerUid : uid;
+              void syncPortalPassingPostAttemptToStudentRecord({
+                uid: ownerUid,
+                studentId,
+                gradeLevel,
+                attempt: portalPostAttempt,
+              });
+            }
+          } else if (
+            isAdmin &&
+            postAttempt &&
+            portalStats &&
+            (portalStats.postPercentage === undefined ||
+              (postAttempt.completedAt > (portalStats.postCompletedAt ?? '') &&
+                (postAttempt.percentage >= 80 || portalStats.postPercentage < 80)))
+          ) {
+            void backfillStudentPostAttemptToCodeDoc({
+              code: portalStats.code,
+              gradeLevel,
+              postAttempt,
+            });
+          }
+
           return {
             id: studentId,
             name,
@@ -574,14 +736,74 @@ async function createStudentCodeDocument(params: {
   classSection: string;
   preserveStats?: StudentCodeStats;
   weakStrandIds?: StrandId[];
+  postAttempt?: AssessmentAttempt;
+  awardPostBonus?: boolean;
 }): Promise<void> {
-  const { uid, code, studentId, studentName, gradeLevel, classSection, preserveStats, weakStrandIds } = params;
+  const {
+    uid,
+    code,
+    studentId,
+    studentName,
+    gradeLevel,
+    classSection,
+    preserveStats,
+    weakStrandIds,
+    postAttempt,
+    awardPostBonus = false,
+  } = params;
   const codePath = `studentCodes/${code}`;
   const effectiveWeakStrandIds = sanitizeWeakStrandIds(weakStrandIds ?? preserveStats?.weakStrandIds);
   const effectiveDisabledActivities = sanitizeDisabledActivities(preserveStats?.disabledActivities);
   const effectiveDisabledWorksheetStrands = sanitizeDisabledWorksheetStrands(
     preserveStats?.disabledWorksheetStrands,
   );
+
+  const alreadyBonusAwarded = preserveStats?.postBonusAwarded === true;
+  const shouldGrantBonus = Boolean(
+    awardPostBonus && postAttempt && postAttempt.percentage >= POST_REVISION_PASS_PERCENT && !alreadyBonusAwarded,
+  );
+
+  const postPatch: Record<string, unknown> = {};
+  if (postAttempt) {
+    postPatch.postScore = postAttempt.score;
+    postPatch.postTotal = postAttempt.totalQuestions;
+    postPatch.postPercentage = postAttempt.percentage;
+    postPatch.postDurationSeconds = Math.max(1, Math.min(postAttempt.durationSeconds, 14400));
+    postPatch.postCompletedAt = postAttempt.completedAt.slice(0, 40);
+    postPatch.postAnswersMap = buildAnswersMap(postAttempt, gradeLevel);
+  } else if (
+    preserveStats &&
+    typeof preserveStats.postScore === 'number' &&
+    typeof preserveStats.postTotal === 'number' &&
+    typeof preserveStats.postPercentage === 'number' &&
+    typeof preserveStats.postDurationSeconds === 'number' &&
+    preserveStats.postCompletedAt
+  ) {
+    postPatch.postScore = preserveStats.postScore;
+    postPatch.postTotal = preserveStats.postTotal;
+    postPatch.postPercentage = preserveStats.postPercentage;
+    postPatch.postDurationSeconds = preserveStats.postDurationSeconds;
+    postPatch.postCompletedAt = preserveStats.postCompletedAt;
+    if (preserveStats.postAnswersMap && Object.keys(preserveStats.postAnswersMap).length === 18) {
+      postPatch.postAnswersMap = preserveStats.postAnswersMap;
+    }
+  }
+
+  if (alreadyBonusAwarded || shouldGrantBonus) {
+    postPatch.postBonusAwarded = true;
+  }
+
+  const initialStars = Math.min(
+    100000,
+    (preserveStats?.starsEarned ?? 0) + (shouldGrantBonus ? POST_REVISION_PASS_BONUS_POINTS : 0),
+  );
+  const initialActivityLabel =
+    shouldGrantBonus && postAttempt
+      ? `Passed Post-Revision Test (${postAttempt.percentage}% · +${POST_REVISION_PASS_BONUS_POINTS} stars)`.slice(0, 120)
+      : (preserveStats?.lastActivityLabel ?? '');
+  const initialActivityAt =
+    shouldGrantBonus && postAttempt ? postAttempt.completedAt.slice(0, 40) : (preserveStats?.lastActivityAt ?? '');
+
   try {
     await setDoc(doc(db, 'studentCodes', code), {
       code,
@@ -591,17 +813,18 @@ async function createStudentCodeDocument(params: {
       gradeLevel,
       classSection,
       active: true,
-      starsEarned: preserveStats?.starsEarned ?? 0,
+      starsEarned: initialStars,
       portalVisits: preserveStats?.portalVisits ?? 0,
       gamesCompleted: preserveStats?.gamesCompleted ?? 0,
       worksheetsCompleted: preserveStats?.worksheetsCompleted ?? 0,
       notesViewed: preserveStats?.notesViewed ?? 0,
       flashcardsReviewed: preserveStats?.flashcardsReviewed ?? 0,
-      lastActivityLabel: preserveStats?.lastActivityLabel ?? '',
-      lastActivityAt: preserveStats?.lastActivityAt ?? '',
+      lastActivityLabel: initialActivityLabel,
+      lastActivityAt: initialActivityAt,
       weakStrandIds: effectiveWeakStrandIds,
       disabledActivities: effectiveDisabledActivities,
       disabledWorksheetStrands: effectiveDisabledWorksheetStrands,
+      ...postPatch,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -708,6 +931,7 @@ export async function assignStudentCodeInFirestore(params: {
     classSection: safeSection,
     preserveStats: student.portalStats,
     weakStrandIds,
+    postAttempt: student.postAttempt,
   });
 
   const studentPath = `students/${student.id}`;
@@ -811,6 +1035,8 @@ export async function saveAttemptToFirestore(
         gradeLevel: safeGrade,
         classSection: safeSection,
         weakStrandIds: resolvedWeakStrandIds,
+        postAttempt: attempt.phase === 'post' ? attempt : student.postAttempt,
+        awardPostBonus: attempt.phase === 'post',
       });
       createdFreshCodeDoc = true;
     } else {
@@ -889,10 +1115,32 @@ export async function saveAttemptToFirestore(
       const codeRef = doc(db, 'studentCodes', resolvedStudentCode);
       const codeSnap = await getDoc(codeRef);
       if (codeSnap.exists()) {
-        await updateDoc(codeRef, {
+        const codeData = codeSnap.data();
+        const codePatch: Record<string, unknown> = {
           weakStrandIds: resolvedWeakStrandIds,
           updatedAt: serverTimestamp(),
-        });
+        };
+        let grantedPostBonus = false;
+        if (attempt.phase === 'post') {
+          codePatch.postScore = attempt.score;
+          codePatch.postTotal = attempt.totalQuestions;
+          codePatch.postPercentage = attempt.percentage;
+          codePatch.postDurationSeconds = Math.max(1, Math.min(attempt.durationSeconds, 14400));
+          codePatch.postCompletedAt = attempt.completedAt.slice(0, 40);
+          codePatch.postAnswersMap = answersMap;
+          if (attempt.percentage >= POST_REVISION_PASS_PERCENT && codeData?.postBonusAwarded !== true) {
+            codePatch.starsEarned = increment(POST_REVISION_PASS_BONUS_POINTS);
+            codePatch.postBonusAwarded = true;
+            codePatch.lastActivityLabel =
+              `Passed Post-Revision Test (${attempt.percentage}% · +${POST_REVISION_PASS_BONUS_POINTS} stars)`.slice(0, 120);
+            codePatch.lastActivityAt = attempt.completedAt.slice(0, 40);
+            grantedPostBonus = true;
+          }
+        }
+        await updateDoc(codeRef, codePatch);
+        if (grantedPostBonus && isUserAdmin(auth.currentUser?.email, auth.currentUser?.emailVerified)) {
+          void syncAllPortalSpotlightFromFirestore();
+        }
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, codePath);

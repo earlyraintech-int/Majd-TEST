@@ -182,6 +182,13 @@ export interface StudentCodeStats {
   weakStrandIds?: StrandId[];
   disabledActivities?: PortalControlActivityId[];
   disabledWorksheetStrands?: StrandId[];
+  postScore?: number;
+  postTotal?: number;
+  postPercentage?: number;
+  postDurationSeconds?: number;
+  postCompletedAt?: string;
+  postAnswersMap?: Record<string, number>;
+  postBonusAwarded?: boolean;
 }
 
 export interface TeacherPortalCodeRecord {

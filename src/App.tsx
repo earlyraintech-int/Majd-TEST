@@ -35,8 +35,11 @@ import {
 } from './services/firestoreService';
 import {
   LinkedStudentSession,
+  POST_REVISION_PASS_BONUS_POINTS,
+  POST_REVISION_PASS_PERCENT,
   computePortalLocksForGrade,
   getLinkedStudentCode,
+  isPostRevisionPassed,
   subscribeActiveStudentCode,
 } from './services/studentCodeService';
 import {
@@ -446,6 +449,12 @@ function AppShell() {
     return computePortalLocksForGrade(linkedPortalSession, strandIds, isStemLabSupportedGrade(grade));
   }, [linkedPortalSession, parentSelectedGrade]);
 
+  const isStudentPostTestGated = Boolean(
+    linkedPortalSession &&
+      !linkedPortalSession.isTeacherPreview &&
+      !isPostRevisionPassed(linkedPortalSession),
+  );
+
   if (!authReady) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-6">
@@ -485,7 +494,7 @@ function AppShell() {
           {/* Navigation Row directly below Majd International School */}
           {parentSelectedGrade !== null && (
             <div className="border-t border-slate-100 bg-slate-50/70">
-              <nav className="mx-auto flex max-w-7xl items-center gap-6 overflow-x-auto px-4 py-2 text-xs sm:text-sm font-medium sm:px-6">
+              <nav className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-1.5 px-4 py-2 text-xs sm:text-sm font-medium sm:px-6">
                 <button
                   type="button"
                   onClick={() => setParentSelectedGrade(null)}
@@ -495,52 +504,76 @@ function AppShell() {
                 </button>
                 <button
                   type="button"
-                  disabled={parentLocks.practiceLocked}
-                  title={parentLocks.practiceLocked ? 'Locked by teacher' : undefined}
+                  disabled={isStudentPostTestGated || parentLocks.practiceLocked}
+                  title={
+                    isStudentPostTestGated
+                      ? `Score ${POST_REVISION_PASS_PERCENT}%+ on Post-Revision Test to unlock`
+                      : parentLocks.practiceLocked
+                      ? 'Locked by teacher'
+                      : undefined
+                  }
                   onClick={() => setParentPage('practice')}
                   className={`inline-flex items-center gap-1.5 border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    parentLocks.practiceLocked
+                    isStudentPostTestGated || parentLocks.practiceLocked
                       ? 'cursor-not-allowed border-transparent text-slate-400'
                       : parentPage === 'practice'
                         ? 'border-[#059669] text-[#047857] font-semibold'
                         : 'border-transparent text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {parentLocks.practiceLocked && <Lock className="h-3.5 w-3.5 shrink-0" />}
+                  {(isStudentPostTestGated || parentLocks.practiceLocked) && <Lock className="h-3.5 w-3.5 shrink-0" />}
                   <span>Practice Games</span>
                 </button>
                 <button
                   type="button"
-                  disabled={parentLocks.notesLocked}
-                  title={parentLocks.notesLocked ? 'Locked by teacher' : undefined}
+                  disabled={isStudentPostTestGated || parentLocks.notesLocked}
+                  title={
+                    isStudentPostTestGated
+                      ? `Score ${POST_REVISION_PASS_PERCENT}%+ on Post-Revision Test to unlock`
+                      : parentLocks.notesLocked
+                      ? 'Locked by teacher'
+                      : undefined
+                  }
                   onClick={() => setParentPage('notes')}
                   className={`inline-flex items-center gap-1.5 border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    parentLocks.notesLocked
+                    isStudentPostTestGated || parentLocks.notesLocked
                       ? 'cursor-not-allowed border-transparent text-slate-400'
                       : parentPage === 'notes'
                         ? 'border-[#4F46E5] text-[#4338CA] font-semibold'
                         : 'border-transparent text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {parentLocks.notesLocked && <Lock className="h-3.5 w-3.5 shrink-0" />}
+                  {(isStudentPostTestGated || parentLocks.notesLocked) && <Lock className="h-3.5 w-3.5 shrink-0" />}
                   <span>Revision Notes</span>
                 </button>
                 <button
                   type="button"
-                  disabled={parentLocks.worksheetsLocked}
-                  title={parentLocks.worksheetsLocked ? 'Locked by teacher' : undefined}
+                  disabled={isStudentPostTestGated || parentLocks.worksheetsLocked}
+                  title={
+                    isStudentPostTestGated
+                      ? `Score ${POST_REVISION_PASS_PERCENT}%+ on Post-Revision Test to unlock`
+                      : parentLocks.worksheetsLocked
+                      ? 'Locked by teacher'
+                      : undefined
+                  }
                   onClick={() => setParentPage('worksheets')}
                   className={`inline-flex items-center gap-1.5 border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    parentLocks.worksheetsLocked
+                    isStudentPostTestGated || parentLocks.worksheetsLocked
                       ? 'cursor-not-allowed border-transparent text-slate-400'
                       : parentPage === 'worksheets'
                         ? 'border-[#0284C7] text-[#0369A1] font-semibold'
                         : 'border-transparent text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {parentLocks.worksheetsLocked && <Lock className="h-3.5 w-3.5 shrink-0" />}
+                  {(isStudentPostTestGated || parentLocks.worksheetsLocked) && <Lock className="h-3.5 w-3.5 shrink-0" />}
                   <span>Worksheets</span>
                 </button>
+                {isStudentPostTestGated && (
+                  <span className="ml-auto text-xs font-semibold text-amber-800 whitespace-nowrap">
+                    Post-Revision Test ({POST_REVISION_PASS_PERCENT}%+) required to proceed · +
+                    {POST_REVISION_PASS_BONUS_POINTS} extra stars
+                  </span>
+                )}
               </nav>
             </div>
           )}

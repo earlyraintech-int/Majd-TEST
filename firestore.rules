@@ -180,6 +180,13 @@ service cloud.firestore {
           'weakStrandIds',
           'disabledActivities',
           'disabledWorksheetStrands',
+          'postScore',
+          'postTotal',
+          'postPercentage',
+          'postDurationSeconds',
+          'postCompletedAt',
+          'postAnswersMap',
+          'postBonusAwarded',
           'createdAt',
           'updatedAt'
         ])
@@ -224,6 +231,13 @@ service cloud.firestore {
             (data.disabledWorksheetStrands[0] is string && data.disabledWorksheetStrands[0].size() >= 3 && data.disabledWorksheetStrands[0].size() <= 40)
           )
         ))
+        && (!('postScore' in data) || (data.postScore is int && data.postScore >= 0 && data.postScore <= 18))
+        && (!('postTotal' in data) || (data.postTotal is int && data.postTotal == 18))
+        && (!('postPercentage' in data) || (data.postPercentage is int && data.postPercentage >= 0 && data.postPercentage <= 100))
+        && (!('postDurationSeconds' in data) || (data.postDurationSeconds is int && data.postDurationSeconds >= 1 && data.postDurationSeconds <= 14400))
+        && (!('postCompletedAt' in data) || (data.postCompletedAt is string && data.postCompletedAt.size() >= 10 && data.postCompletedAt.size() <= 40))
+        && (!('postAnswersMap' in data) || (data.postAnswersMap is map && data.postAnswersMap.size() == 18))
+        && (!('postBonusAwarded' in data) || data.postBonusAwarded is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -484,6 +498,78 @@ service cloud.firestore {
             incoming().notesViewed <= existing().notesViewed + 1 &&
             incoming().flashcardsReviewed >= existing().flashcardsReviewed &&
             incoming().flashcardsReviewed <= existing().flashcardsReviewed + 1
+          ) ||
+          (
+            existing().active == true &&
+            (!('postPercentage' in existing()) || existing().postPercentage < 80) &&
+            'postScore' in incoming() &&
+            'postTotal' in incoming() &&
+            'postPercentage' in incoming() &&
+            'postDurationSeconds' in incoming() &&
+            'postCompletedAt' in incoming() &&
+            'postAnswersMap' in incoming() &&
+            incoming().postPercentage >= 80 &&
+            (
+              (
+                (!('postBonusAwarded' in existing()) || existing().postBonusAwarded == false) &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'postScore',
+                  'postTotal',
+                  'postPercentage',
+                  'postDurationSeconds',
+                  'postCompletedAt',
+                  'postAnswersMap',
+                  'weakStrandIds',
+                  'starsEarned',
+                  'postBonusAwarded',
+                  'lastActivityLabel',
+                  'lastActivityAt',
+                  'updatedAt'
+                ]) &&
+                'postBonusAwarded' in incoming() &&
+                incoming().postBonusAwarded == true &&
+                incoming().starsEarned == existing().starsEarned + 50
+              ) ||
+              (
+                'postBonusAwarded' in existing() &&
+                existing().postBonusAwarded == true &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'postScore',
+                  'postTotal',
+                  'postPercentage',
+                  'postDurationSeconds',
+                  'postCompletedAt',
+                  'postAnswersMap',
+                  'weakStrandIds',
+                  'lastActivityLabel',
+                  'lastActivityAt',
+                  'updatedAt'
+                ])
+              )
+            )
+          ) ||
+          (
+            existing().active == true &&
+            (!('postPercentage' in existing()) || existing().postPercentage < 80) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'postScore',
+              'postTotal',
+              'postPercentage',
+              'postDurationSeconds',
+              'postCompletedAt',
+              'postAnswersMap',
+              'weakStrandIds',
+              'lastActivityLabel',
+              'lastActivityAt',
+              'updatedAt'
+            ]) &&
+            'postScore' in incoming() &&
+            'postTotal' in incoming() &&
+            'postPercentage' in incoming() &&
+            'postDurationSeconds' in incoming() &&
+            'postCompletedAt' in incoming() &&
+            'postAnswersMap' in incoming() &&
+            incoming().postPercentage < 80
           )
         );
 

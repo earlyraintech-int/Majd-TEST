@@ -1,6 +1,8 @@
 import { doc, getDoc, increment, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { getQuestionsByGradeAndPhase } from '../data/grades';
 import { db } from '../firebase';
 import {
+  AssessmentAttempt,
   GradeLevel,
   PortalActivityType,
   PortalControlActivityId,
@@ -8,7 +10,11 @@ import {
   PortalSpotlightEntry,
   StrandId,
 } from '../types/assessment';
-import { haveSameStrandIds } from '../utils/analytics';
+import { buildAttemptFromSelections, computeStudentWeakStrandIds, haveSameStrandIds } from '../utils/analytics';
+import { addKidStars } from '../utils/kidFeedback';
+
+export const POST_REVISION_PASS_PERCENT = 80;
+export const POST_REVISION_PASS_BONUS_POINTS = 50;
 
 const LINKED_STUDENT_STORAGE_KEY = 'majd_active_student_code_v1';
 const SESSION_VISIT_KEY = 'majd_session_visit_code_v1';
@@ -51,6 +57,18 @@ export interface LinkedStudentSession {
   weakStrandIds?: StrandId[];
   disabledActivities?: PortalControlActivityId[];
   disabledWorksheetStrands?: StrandId[];
+  postScore?: number;
+  postTotal?: number;
+  postPercentage?: number;
+  postDurationSeconds?: number;
+  postCompletedAt?: string;
+  postBonusAwarded?: boolean;
+}
+
+export function isPostRevisionPassed(session: LinkedStudentSession | null | undefined): boolean {
+  if (!session) return false;
+  if (session.isTeacherPreview) return true;
+  return typeof session.postPercentage === 'number' && session.postPercentage >= POST_REVISION_PASS_PERCENT;
 }
 
 type StudentCodeListener = () => void;
@@ -279,6 +297,18 @@ export function getLinkedStudentCode(): LinkedStudentSession | null {
       weakStrandIds: sanitizeWeakStrandIds(parsed.weakStrandIds),
       disabledActivities: sanitizeDisabledActivities(parsed.disabledActivities),
       disabledWorksheetStrands: sanitizeDisabledWorksheetStrands(parsed.disabledWorksheetStrands),
+      postScore: typeof parsed.postScore === 'number' && Number.isFinite(parsed.postScore) ? Math.round(parsed.postScore) : undefined,
+      postTotal: typeof parsed.postTotal === 'number' && Number.isFinite(parsed.postTotal) ? Math.round(parsed.postTotal) : undefined,
+      postPercentage:
+        typeof parsed.postPercentage === 'number' && Number.isFinite(parsed.postPercentage)
+          ? Math.round(parsed.postPercentage)
+          : undefined,
+      postDurationSeconds:
+        typeof parsed.postDurationSeconds === 'number' && Number.isFinite(parsed.postDurationSeconds)
+          ? Math.round(parsed.postDurationSeconds)
+          : undefined,
+      postCompletedAt: typeof parsed.postCompletedAt === 'string' ? parsed.postCompletedAt : undefined,
+      postBonusAwarded: parsed.postBonusAwarded === true,
     };
   } catch {
     return null;
@@ -400,6 +430,18 @@ export async function verifyAndLinkStudentCode(rawCode: string): Promise<LinkedS
       weakStrandIds: sanitizeWeakStrandIds(data.weakStrandIds),
       disabledActivities: sanitizeDisabledActivities(data.disabledActivities),
       disabledWorksheetStrands: sanitizeDisabledWorksheetStrands(data.disabledWorksheetStrands),
+      postScore: typeof data.postScore === 'number' && Number.isFinite(data.postScore) ? Math.round(data.postScore) : undefined,
+      postTotal: typeof data.postTotal === 'number' && Number.isFinite(data.postTotal) ? Math.round(data.postTotal) : undefined,
+      postPercentage:
+        typeof data.postPercentage === 'number' && Number.isFinite(data.postPercentage)
+          ? Math.round(data.postPercentage)
+          : undefined,
+      postDurationSeconds:
+        typeof data.postDurationSeconds === 'number' && Number.isFinite(data.postDurationSeconds)
+          ? Math.round(data.postDurationSeconds)
+          : undefined,
+      postCompletedAt: typeof data.postCompletedAt === 'string' ? data.postCompletedAt : undefined,
+      postBonusAwarded: data.postBonusAwarded === true,
     };
 
     saveLinkedStudentSession(session);
@@ -564,6 +606,21 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
             typeof d.studentFirstName === 'string' && d.studentFirstName.trim()
               ? d.studentFirstName.trim()
               : linked.studentFirstName;
+          const freshPostScore =
+            typeof d.postScore === 'number' && Number.isFinite(d.postScore) ? Math.round(d.postScore) : undefined;
+          const freshPostTotal =
+            typeof d.postTotal === 'number' && Number.isFinite(d.postTotal) ? Math.round(d.postTotal) : undefined;
+          const freshPostPercentage =
+            typeof d.postPercentage === 'number' && Number.isFinite(d.postPercentage)
+              ? Math.round(d.postPercentage)
+              : undefined;
+          const freshPostDurationSeconds =
+            typeof d.postDurationSeconds === 'number' && Number.isFinite(d.postDurationSeconds)
+              ? Math.round(d.postDurationSeconds)
+              : undefined;
+          const freshPostCompletedAt =
+            typeof d.postCompletedAt === 'string' && d.postCompletedAt.length >= 10 ? d.postCompletedAt : undefined;
+          const freshPostBonusAwarded = d.postBonusAwarded === true;
 
           if (
             !haveSameStrandIds(linked.weakStrandIds, freshWeakStrandIds) ||
@@ -571,7 +628,11 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
             !haveSameStringLists(linked.disabledWorksheetStrands, freshDisabledWorksheetStrands) ||
             linked.gradeLevel !== freshGrade ||
             linked.classSection !== freshSection ||
-            linked.studentFirstName !== freshFirstName
+            linked.studentFirstName !== freshFirstName ||
+            linked.postPercentage !== freshPostPercentage ||
+            linked.postScore !== freshPostScore ||
+            linked.postCompletedAt !== freshPostCompletedAt ||
+            linked.postBonusAwarded !== freshPostBonusAwarded
           ) {
             saveLinkedStudentSession({
               ...linked,
@@ -581,6 +642,12 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
               weakStrandIds: freshWeakStrandIds,
               disabledActivities: freshDisabledActivities,
               disabledWorksheetStrands: freshDisabledWorksheetStrands,
+              postScore: freshPostScore,
+              postTotal: freshPostTotal,
+              postPercentage: freshPostPercentage,
+              postDurationSeconds: freshPostDurationSeconds,
+              postCompletedAt: freshPostCompletedAt,
+              postBonusAwarded: freshPostBonusAwarded,
             });
           }
 
@@ -650,6 +717,21 @@ export async function refreshLinkedStudentSession(): Promise<void> {
       typeof d.studentFirstName === 'string' && d.studentFirstName.trim()
         ? d.studentFirstName.trim()
         : linked.studentFirstName;
+    const freshPostScore =
+      typeof d.postScore === 'number' && Number.isFinite(d.postScore) ? Math.round(d.postScore) : undefined;
+    const freshPostTotal =
+      typeof d.postTotal === 'number' && Number.isFinite(d.postTotal) ? Math.round(d.postTotal) : undefined;
+    const freshPostPercentage =
+      typeof d.postPercentage === 'number' && Number.isFinite(d.postPercentage)
+        ? Math.round(d.postPercentage)
+        : undefined;
+    const freshPostDurationSeconds =
+      typeof d.postDurationSeconds === 'number' && Number.isFinite(d.postDurationSeconds)
+        ? Math.round(d.postDurationSeconds)
+        : undefined;
+    const freshPostCompletedAt =
+      typeof d.postCompletedAt === 'string' && d.postCompletedAt.length >= 10 ? d.postCompletedAt : undefined;
+    const freshPostBonusAwarded = d.postBonusAwarded === true;
 
     if (
       !haveSameStrandIds(linked.weakStrandIds, freshWeakStrandIds) ||
@@ -657,7 +739,11 @@ export async function refreshLinkedStudentSession(): Promise<void> {
       !haveSameStringLists(linked.disabledWorksheetStrands, freshDisabledWorksheetStrands) ||
       linked.gradeLevel !== freshGrade ||
       linked.classSection !== freshSection ||
-      linked.studentFirstName !== freshFirstName
+      linked.studentFirstName !== freshFirstName ||
+      linked.postPercentage !== freshPostPercentage ||
+      linked.postScore !== freshPostScore ||
+      linked.postCompletedAt !== freshPostCompletedAt ||
+      linked.postBonusAwarded !== freshPostBonusAwarded
     ) {
       saveLinkedStudentSession({
         ...linked,
@@ -667,9 +753,182 @@ export async function refreshLinkedStudentSession(): Promise<void> {
         weakStrandIds: freshWeakStrandIds,
         disabledActivities: freshDisabledActivities,
         disabledWorksheetStrands: freshDisabledWorksheetStrands,
+        postScore: freshPostScore,
+        postTotal: freshPostTotal,
+        postPercentage: freshPostPercentage,
+        postDurationSeconds: freshPostDurationSeconds,
+        postCompletedAt: freshPostCompletedAt,
+        postBonusAwarded: freshPostBonusAwarded,
       });
     }
   } catch {
     // Best-effort live sync
   }
+}
+
+export async function submitStudentPortalPostRevisionTest(params: {
+  session: LinkedStudentSession;
+  selections: Record<string, number>;
+  durationSeconds: number;
+}): Promise<{
+  attempt: AssessmentAttempt;
+  passed: boolean;
+  bonusPointsAwarded: number;
+  updatedSession: LinkedStudentSession;
+}> {
+  const { session, selections, durationSeconds } = params;
+  const safeDuration = Math.max(1, Math.min(14400, Math.round(durationSeconds)));
+  const attempt = buildAttemptFromSelections({
+    studentId: session.studentId,
+    studentName: session.studentFirstName,
+    gradeLevel: session.gradeLevel,
+    classSection: session.classSection,
+    phase: 'post',
+    selections,
+    durationSeconds: safeDuration,
+  });
+
+  const phaseQuestions = getQuestionsByGradeAndPhase(session.gradeLevel, 'post');
+  const postAnswersMap: Record<string, number> = {};
+  for (const q of phaseQuestions) {
+    const found = attempt.answers.find((a) => a.questionId === q.id);
+    postAnswersMap[q.id] = found ? found.selectedIndex : -1;
+  }
+
+  const weakStrandIds = computeStudentWeakStrandIds({
+    id: session.studentId,
+    name: session.studentFirstName,
+    gradeLevel: session.gradeLevel,
+    classSection: session.classSection,
+    postAttempt: attempt,
+  });
+
+  const passed = attempt.percentage >= POST_REVISION_PASS_PERCENT;
+  const completedAt = attempt.completedAt.slice(0, 40);
+  const codeRef = doc(db, 'studentCodes', session.code);
+
+  let existingSnap = null;
+  try {
+    existingSnap = await getDoc(codeRef);
+  } catch {
+    existingSnap = null;
+  }
+
+  if (existingSnap && existingSnap.exists()) {
+    const existingData = existingSnap.data();
+    if (typeof existingData.postPercentage === 'number' && existingData.postPercentage >= POST_REVISION_PASS_PERCENT) {
+      const syncedSession: LinkedStudentSession = {
+        ...session,
+        weakStrandIds: sanitizeWeakStrandIds(existingData.weakStrandIds),
+        postScore: typeof existingData.postScore === 'number' ? Math.round(existingData.postScore) : attempt.score,
+        postTotal:
+          typeof existingData.postTotal === 'number' ? Math.round(existingData.postTotal) : attempt.totalQuestions,
+        postPercentage: Math.round(existingData.postPercentage),
+        postDurationSeconds:
+          typeof existingData.postDurationSeconds === 'number'
+            ? Math.round(existingData.postDurationSeconds)
+            : safeDuration,
+        postCompletedAt:
+          typeof existingData.postCompletedAt === 'string' ? existingData.postCompletedAt : completedAt,
+        postBonusAwarded: existingData.postBonusAwarded === true,
+      };
+      saveLinkedStudentSession(syncedSession);
+      return {
+        attempt,
+        passed: true,
+        bonusPointsAwarded: 0,
+        updatedSession: syncedSession,
+      };
+    }
+  }
+
+  const alreadyBonusAwarded = existingSnap?.exists()
+    ? existingSnap.data()?.postBonusAwarded === true
+    : session.postBonusAwarded === true;
+  const shouldAwardBonus = passed && !alreadyBonusAwarded;
+
+  const activityLabel = passed
+    ? shouldAwardBonus
+      ? `Passed Post-Revision Test (${attempt.percentage}% · +${POST_REVISION_PASS_BONUS_POINTS} stars)`
+      : `Passed Post-Revision Test (${attempt.percentage}%)`
+    : `Post-Revision Test (${attempt.percentage}% · needs ${POST_REVISION_PASS_PERCENT}%+)`;
+
+  const updatePayload: Record<string, unknown> = {
+    postScore: attempt.score,
+    postTotal: attempt.totalQuestions,
+    postPercentage: attempt.percentage,
+    postDurationSeconds: safeDuration,
+    postCompletedAt: completedAt,
+    postAnswersMap,
+    weakStrandIds,
+    lastActivityLabel: activityLabel.slice(0, 120),
+    lastActivityAt: completedAt,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (shouldAwardBonus) {
+    updatePayload.starsEarned = increment(POST_REVISION_PASS_BONUS_POINTS);
+    updatePayload.postBonusAwarded = true;
+  }
+
+  try {
+    await updateDoc(codeRef, updatePayload);
+  } catch (err) {
+    // Check if an existing passing score (>= 80%) already exists on Firestore
+    try {
+      const snap = await getDoc(codeRef);
+      if (snap.exists()) {
+        const d = snap.data();
+        if (typeof d.postPercentage === 'number' && d.postPercentage >= POST_REVISION_PASS_PERCENT) {
+          const syncedSession: LinkedStudentSession = {
+            ...session,
+            weakStrandIds: sanitizeWeakStrandIds(d.weakStrandIds),
+            postScore: typeof d.postScore === 'number' ? Math.round(d.postScore) : attempt.score,
+            postTotal: typeof d.postTotal === 'number' ? Math.round(d.postTotal) : attempt.totalQuestions,
+            postPercentage: Math.round(d.postPercentage),
+            postDurationSeconds:
+              typeof d.postDurationSeconds === 'number' ? Math.round(d.postDurationSeconds) : safeDuration,
+            postCompletedAt: typeof d.postCompletedAt === 'string' ? d.postCompletedAt : completedAt,
+            postBonusAwarded: d.postBonusAwarded === true,
+          };
+          saveLinkedStudentSession(syncedSession);
+          return {
+            attempt,
+            passed: true,
+            bonusPointsAwarded: 0,
+            updatedSession: syncedSession,
+          };
+        }
+      }
+    } catch {
+      // Ignore fallback lookup failure and throw original save error
+    }
+    throw err instanceof Error
+      ? err
+      : new Error('Unable to save your Post-Revision Test score. Please check your connection and try again.');
+  }
+
+  const bonusPointsAwarded = shouldAwardBonus ? POST_REVISION_PASS_BONUS_POINTS : 0;
+  if (bonusPointsAwarded > 0) {
+    addKidStars(bonusPointsAwarded);
+  }
+
+  const updatedSession: LinkedStudentSession = {
+    ...session,
+    weakStrandIds,
+    postScore: attempt.score,
+    postTotal: attempt.totalQuestions,
+    postPercentage: attempt.percentage,
+    postDurationSeconds: safeDuration,
+    postCompletedAt: completedAt,
+    postBonusAwarded: shouldAwardBonus ? true : alreadyBonusAwarded,
+  };
+  saveLinkedStudentSession(updatedSession);
+
+  return {
+    attempt,
+    passed,
+    bonusPointsAwarded,
+    updatedSession,
+  };
 }

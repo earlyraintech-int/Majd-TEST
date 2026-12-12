@@ -4,10 +4,13 @@ import { getGradeConfig } from '../data/grades';
 import { isStemLabSupportedGrade } from '../data/stemLabTasks';
 import {
   LinkedStudentSession,
+  POST_REVISION_PASS_BONUS_POINTS,
+  POST_REVISION_PASS_PERCENT,
   clearLinkedStudentCode,
   computePortalLocksForGrade,
   fetchPortalSpotlight,
   getLinkedStudentCode,
+  isPostRevisionPassed,
   normalizeStudentCode,
   refreshLinkedStudentSession,
   subscribeActiveStudentCode,
@@ -31,6 +34,7 @@ import { InteractivePracticeDeck } from './InteractivePracticeDeck';
 import { PortalSpotlightModal } from './PortalSpotlightModal';
 import { RevisionGuideView, RevisionTab } from './RevisionGuideView';
 import { StemBadgesShelf } from './StemBadgesShelf';
+import { StudentPortalPostTestGate } from './StudentPortalPostTestGate';
 
 export type ParentPage = 'worksheets' | 'practice' | 'notes';
 
@@ -79,6 +83,7 @@ export function ParentPortalView({
   const [linkingCode, setLinkingCode] = useState(false);
   const [codeError, setCodeError] = useState('');
   const [editingCode, setEditingCode] = useState(false);
+  const [holdPostGateForCelebration, setHoldPostGateForCelebration] = useState(false);
 
   // One-minute spotlight popup state shown when visiting the learner portal
   const [showSpotlightModal, setShowSpotlightModal] = useState(true);
@@ -98,6 +103,7 @@ export function ParentPortalView({
   useEffect(() => {
     let cancelled = false;
     const initSpotlight = async () => {
+      await refreshLinkedStudentSession();
       await trackSessionPortalVisitIfLinked();
       if (!cancelled) {
         await loadSpotlight();
@@ -194,14 +200,39 @@ export function ParentPortalView({
     onChangePage,
   ]);
 
+  const requiresPostRevisionGate = Boolean(
+    linkedStudent && !linkedStudent.isTeacherPreview && !isPostRevisionPassed(linkedStudent),
+  );
+  const showPostRevisionGate = Boolean(
+    linkedStudent &&
+      !linkedStudent.isTeacherPreview &&
+      (requiresPostRevisionGate || holdPostGateForCelebration),
+  );
+
   useEffect(() => {
-    if (selectedGrade && activePage === 'notes' && linkedStudent && !portalLocks.notesLocked) {
+    if (
+      selectedGrade &&
+      linkedStudent &&
+      !linkedStudent.isTeacherPreview &&
+      requiresPostRevisionGate &&
+      selectedGrade !== linkedStudent.gradeLevel
+    ) {
+      onSelectGrade(linkedStudent.gradeLevel);
+    }
+  }, [selectedGrade, linkedStudent, requiresPostRevisionGate, onSelectGrade]);
+
+  useEffect(() => {
+    if (selectedGrade && activePage === 'notes' && linkedStudent && !portalLocks.notesLocked && !requiresPostRevisionGate) {
       trackNotesViewOncePerGrade(gradeLevel, gradeConfig.label);
     }
-  }, [selectedGrade, activePage, gradeLevel, gradeConfig.label, linkedStudent, portalLocks.notesLocked]);
+  }, [selectedGrade, activePage, gradeLevel, gradeConfig.label, linkedStudent, portalLocks.notesLocked, requiresPostRevisionGate]);
 
   const handleSelectGradeCard = (grade: GradeLevel) => {
     if (linkedStudent) {
+      if (!linkedStudent.isTeacherPreview && !isPostRevisionPassed(linkedStudent)) {
+        onSelectGrade(linkedStudent.gradeLevel);
+        return;
+      }
       onSelectGrade(grade);
       return;
     }
@@ -221,6 +252,7 @@ export function ParentPortalView({
       setCodeInput('');
       setEditingCode(false);
       setPendingEntryGrade(null);
+      setHoldPostGateForCelebration(false);
       if (session.isTeacherPreview) {
         onSelectGrade(targetGrade);
       } else {
@@ -445,24 +477,59 @@ export function ParentPortalView({
                 </div>
               </div>
             ) : (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-3.5">
-                <div className="flex items-center gap-3 text-xs sm:text-sm text-emerald-950">
-                  <CheckCircle2 className="h-5 w-5 text-[#059669] shrink-0" />
+              <div
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-5 py-3.5 ${
+                  requiresPostRevisionGate
+                    ? 'border-amber-300 bg-amber-50'
+                    : 'border-emerald-200 bg-emerald-50'
+                }`}
+              >
+                <div
+                  className={`flex items-center gap-3 text-xs sm:text-sm ${
+                    requiresPostRevisionGate ? 'text-amber-950' : 'text-emerald-950'
+                  }`}
+                >
+                  {requiresPostRevisionGate ? (
+                    <Lock className="h-5 w-5 text-amber-700 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="h-5 w-5 text-[#059669] shrink-0" />
+                  )}
                   <div>
-                    <span className="font-bold">Welcome back, {linkedStudent.studentFirstName}!</span>{' '}
-                    <span className="text-emerald-800">
-                      ({linkedStudent.classSection}) · Code{' '}
-                      <strong className="font-mono-tabular">{linkedStudent.code}</strong>
-                    </span>
+                    <div>
+                      <span className="font-bold">Welcome back, {linkedStudent.studentFirstName}!</span>{' '}
+                      <span className={requiresPostRevisionGate ? 'text-amber-900' : 'text-emerald-800'}>
+                        ({linkedStudent.classSection}) · Code{' '}
+                        <strong className="font-mono-tabular">{linkedStudent.code}</strong>
+                      </span>
+                    </div>
+                    {requiresPostRevisionGate ? (
+                      <div className="mt-0.5 text-xs font-semibold text-amber-900">
+                        {typeof linkedStudent.postPercentage === 'number'
+                          ? `Last Post-Revision Score: ${linkedStudent.postPercentage}% — Score ${POST_REVISION_PASS_PERCENT}% or above to proceed and earn +${POST_REVISION_PASS_BONUS_POINTS} extra stars.`
+                          : `Required: Take your ${getGradeConfig(linkedStudent.gradeLevel).label} Post-Revision Test and score ${POST_REVISION_PASS_PERCENT}% or above to continue (+${POST_REVISION_PASS_BONUS_POINTS} extra stars!).`}
+                      </div>
+                    ) : (
+                      <div className="mt-0.5 text-xs font-medium text-emerald-800">
+                        Post-Revision Test Passed ({linkedStudent.postPercentage}%) · Full portal unlocked
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => onSelectGrade(linkedStudent.gradeLevel)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#047857] whitespace-nowrap shrink-0"
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 ${
+                      requiresPostRevisionGate
+                        ? 'bg-[#1E3A6D] hover:bg-[#162C54]'
+                        : 'bg-[#059669] hover:bg-[#047857]'
+                    }`}
                   >
-                    <span>Open {getGradeConfig(linkedStudent.gradeLevel).label}</span>
+                    <span>
+                      {requiresPostRevisionGate
+                        ? `Take Post-Revision Test (${POST_REVISION_PASS_PERCENT}%+)`
+                        : `Open ${getGradeConfig(linkedStudent.gradeLevel).label}`}
+                    </span>
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                   <button
@@ -472,7 +539,11 @@ export function ParentPortalView({
                       setCodeInput('');
                       setCodeError('');
                     }}
-                    className="rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60 whitespace-nowrap shrink-0"
+                    className={`rounded-lg border bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 ${
+                      requiresPostRevisionGate
+                        ? 'border-amber-300 text-amber-950 hover:bg-amber-100/60'
+                        : 'border-emerald-300 text-emerald-900 hover:bg-emerald-100/60'
+                    }`}
                   >
                     Switch Student
                   </button>
@@ -480,11 +551,12 @@ export function ParentPortalView({
                     type="button"
                     onClick={() => {
                       clearLinkedStudentCode();
+                      setHoldPostGateForCelebration(false);
                       setEditingCode(false);
                       setCodeError('');
                     }}
                     title="Unlink code on this machine"
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
                     <X className="h-3.5 w-3.5" />
                     <span>Clear</span>
@@ -743,9 +815,11 @@ export function ParentPortalView({
 
           <select
             aria-label="Switch class grade"
+            disabled={showPostRevisionGate}
+            title={showPostRevisionGate ? `Score ${POST_REVISION_PASS_PERCENT}%+ on your Post-Revision Test first` : undefined}
             value={gradeLevel}
             onChange={(e) => onSelectGrade(e.target.value as GradeLevel)}
-            className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-[#1E3A6D] focus:outline-none"
+            className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-[#1E3A6D] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
           >
             {ALL_GRADES.map((g) => (
               <option key={g} value={g}>
@@ -756,7 +830,42 @@ export function ParentPortalView({
         </div>
       </div>
 
-      {showGradeBadges && <StemBadgesShelf stars={stars} compact />}
+      {showGradeBadges && !showPostRevisionGate && <StemBadgesShelf stars={stars} compact />}
+
+      {showPostRevisionGate && linkedStudent ? (
+        <StudentPortalPostTestGate
+          session={linkedStudent}
+          onTestStarted={() => setHoldPostGateForCelebration(true)}
+          onTestPaused={() => setHoldPostGateForCelebration(false)}
+          onPassedAndContinue={(updatedSession) => {
+            setHoldPostGateForCelebration(false);
+            setLinkedStudent(updatedSession);
+            const locks = computePortalLocksForGrade(
+              updatedSession,
+              getGradeConfig(updatedSession.gradeLevel).strands.map((s) => s.id),
+              isStemLabSupportedGrade(updatedSession.gradeLevel),
+            );
+            if (!locks.practiceLocked) {
+              onChangePage('practice');
+            } else if (!locks.notesLocked) {
+              onChangePage('notes');
+            } else {
+              onChangePage('worksheets');
+            }
+          }}
+          onSwitchStudent={() => {
+            setHoldPostGateForCelebration(false);
+            setEditingCode(true);
+            setCodeInput('');
+            setCodeError('');
+          }}
+          onBackToGrades={() => {
+            setHoldPostGateForCelebration(false);
+            onSelectGrade(null);
+          }}
+        />
+      ) : (
+        <>
 
       {/* PAGE 1: WORKSHEETS */}
       {activePage === 'worksheets' && (
@@ -898,6 +1007,8 @@ export function ParentPortalView({
           </div>
         </div>
       )}
+        </>
+      )}
 
       {/* Compact Student Entry Code / Signed-In Bar below Games & Worksheets */}
       {!linkedStudent || editingCode ? (
@@ -1016,6 +1127,7 @@ export function ParentPortalView({
               type="button"
               onClick={() => {
                 clearLinkedStudentCode();
+                setHoldPostGateForCelebration(false);
                 setEditingCode(false);
                 setCodeError('');
                 onSelectGrade(null);
