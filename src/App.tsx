@@ -100,6 +100,23 @@ function AppShell() {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (currentUser && !isUserAdmin(currentUser.email, currentUser.emailVerified)) {
+        void signOut(auth);
+        setUser(null);
+        setStudents([]);
+        setChecklistByStudent({});
+        setActiveStudentId('');
+        setTeacherPortalCode(null);
+        setIsKioskMode(false);
+        setTeacherPin('');
+        setAuthError('Access denied. Only the authorized administrator account may sign in.');
+        setAuthReady(true);
+        return;
+      }
+
+      if (currentUser) {
+        setAuthError('');
+      }
       setUser(currentUser);
       setAuthReady(true);
       if (!currentUser) {
@@ -117,7 +134,7 @@ function AppShell() {
   const adminMode = isUserAdmin(user?.email, user?.emailVerified);
 
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !user || !adminMode) return;
 
     setLoadingData(true);
     const unsubscribe = subscribeStudentsFromFirestore(
@@ -142,11 +159,11 @@ function AppShell() {
   }, [authReady, user, adminMode]);
 
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !user || !adminMode) return;
     return subscribeTeacherPortalCode(user.uid, (record) => {
       setTeacherPortalCode(record);
     });
-  }, [authReady, user]);
+  }, [authReady, user, adminMode]);
 
   useEffect(() => {
     const syncRoute = () => setIsTeacherRoute(isTeacherRouteFromLocation());
@@ -179,7 +196,11 @@ function AppShell() {
   const handleSignIn = async () => {
     setAuthError('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      const result = await signInWithPopup(auth, googleProvider);
+      if (!isUserAdmin(result.user.email, result.user.emailVerified)) {
+        await signOut(auth);
+        setAuthError('Access denied. Only the authorized administrator account may sign in.');
+      }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to sign in with Google.');
     }
@@ -215,8 +236,8 @@ function AppShell() {
     gradeLevel: GradeLevel,
     classSection: string,
   ): Promise<StudentRecord> => {
-    if (!user) {
-      throw new Error('Please sign in first.');
+    if (!user || !adminMode) {
+      throw new Error('Only the authorized administrator account may modify student records.');
     }
     const created = await createStudentInFirestore(user.uid, name, gradeLevel, classSection);
     if (gradeLevel !== activeGrade) {
@@ -227,7 +248,7 @@ function AppShell() {
   };
 
   const handleCompleteAttempt = async (attempt: AssessmentAttempt) => {
-    if (!user) return;
+    if (!user || !adminMode) return;
     const targetGrade = attempt.gradeLevel ?? activeGrade;
     const targetStudent = students.find((s) => s.id === attempt.studentId) ?? {
       id: attempt.studentId,
@@ -251,14 +272,14 @@ function AppShell() {
   };
 
   const handleToggleChecklistItem = async (id: string) => {
-    if (!activeStudent) return;
+    if (!activeStudent || !user || !adminMode) return;
     const current = checklistByStudent[activeStudent.id] ?? [];
     const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
     await updateChecklistInFirestore(activeStudent.id, next);
   };
 
   const handleDeleteStudent = async (studentId: string) => {
-    if (!user || isKioskMode) return;
+    if (!user || !adminMode || isKioskMode) return;
     await deleteStudentFromFirestore(user.uid, adminMode, studentId);
     setAnalyticsPrintNonce(0);
     if (activeStudentId === studentId) {
@@ -268,8 +289,8 @@ function AppShell() {
   };
 
   const handleAssignStudentCode = async (studentId: string, requestedCode?: string): Promise<string> => {
-    if (!user) {
-      throw new Error('Please sign in first.');
+    if (!user || !adminMode) {
+      throw new Error('Only the authorized administrator account may manage student codes.');
     }
     const target = students.find((s) => s.id === studentId);
     if (!target) {
@@ -288,18 +309,18 @@ function AppShell() {
   };
 
   const handleGenerateMissingCodes = async (): Promise<number> => {
-    if (!user) return 0;
+    if (!user || !adminMode) return 0;
     return backfillMissingStudentCodesInFirestore(user.uid, adminMode, gradeStudents);
   };
 
   const handleSyncWeakTopics = async (): Promise<number> => {
-    if (!user) return 0;
+    if (!user || !adminMode) return 0;
     return syncWeakStrandIdsToCodesInFirestore(gradeStudents);
   };
 
   const handleUpdateStudentStars = async (studentId: string, starsEarned: number): Promise<number> => {
-    if (!user) {
-      throw new Error('Please sign in first.');
+    if (!user || !adminMode) {
+      throw new Error('Only the authorized administrator account may update student stars.');
     }
     const target = students.find((s) => s.id === studentId);
     if (!target) {
@@ -318,8 +339,8 @@ function AppShell() {
   };
 
   const handleBulkUpdateStudentStars = async (entries: BulkStarUpdateEntry[]): Promise<number> => {
-    if (!user) {
-      throw new Error('Please sign in first.');
+    if (!user || !adminMode) {
+      throw new Error('Only the authorized administrator account may update student stars.');
     }
     const existingCodes = new Set(
       students.map((s) => s.studentCode).filter((c): c is string => Boolean(c)),
@@ -339,8 +360,8 @@ function AppShell() {
     disabledWorksheetStrands: StrandId[];
     gradeStrandIds: StrandId[];
   }): Promise<number> => {
-    if (!user) {
-      throw new Error('Please sign in first.');
+    if (!user || !adminMode) {
+      throw new Error('Only the authorized administrator account may update student access controls.');
     }
     const existingCodes = new Set(
       students.map((s) => s.studentCode).filter((c): c is string => Boolean(c)),
@@ -357,8 +378,8 @@ function AppShell() {
   };
 
   const handleSaveTeacherPortalCode = async (requestedCode?: string): Promise<void> => {
-    if (!user) {
-      throw new Error('Please sign in first.');
+    if (!user || !adminMode) {
+      throw new Error('Only the authorized administrator account may configure teacher preview codes.');
     }
     const existingStudentCodes = new Set(
       students.map((s) => s.studentCode).filter((c): c is string => Boolean(c)),
@@ -374,7 +395,7 @@ function AppShell() {
   };
 
   const handleToggleTeacherPortalCodeActive = async (active: boolean): Promise<void> => {
-    if (!user || !teacherPortalCode) return;
+    if (!user || !adminMode || !teacherPortalCode) return;
     await toggleTeacherPortalCodeActive(teacherPortalCode.code, active);
   };
 
@@ -559,7 +580,7 @@ function AppShell() {
     );
   }
 
-  if (!user) {
+  if (!user || !adminMode) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
         <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
@@ -594,9 +615,10 @@ function AppShell() {
           <div className="w-full rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-5">
             <div className="space-y-1.5">
               <div className="text-xs font-semibold text-slate-500">Majd International School</div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900">Teacher Portal Sign In</h1>
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">Administrator Sign In</h1>
               <p className="text-xs leading-relaxed text-slate-600">
-                Sign in with your Google teacher account to manage class rosters, assessments, and progress analytics.
+                Restricted access. Sign in with the authorized administrator Google account to manage class rosters,
+                assessments, and progress analytics.
               </p>
             </div>
 

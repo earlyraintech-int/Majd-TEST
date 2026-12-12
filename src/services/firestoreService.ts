@@ -13,7 +13,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { GRADE_CONFIGS, getQuestionsByGradeAndPhase, inferGradeFromSection } from '../data/grades';
-import { ADMIN_EMAIL, OperationType, db, handleFirestoreError } from '../firebase';
+import { ADMIN_EMAIL, OperationType, auth, db, handleFirestoreError } from '../firebase';
 import {
   AnswerRecord,
   AssessmentAttempt,
@@ -81,6 +81,13 @@ const REMOVED_MOCK_STUDENT_IDS = new Set([
 
 export function isUserAdmin(email?: string | null, emailVerified?: boolean): boolean {
   return Boolean(emailVerified && email && email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
+}
+
+function assertAdminSession(): void {
+  const current = auth.currentUser;
+  if (!current || !isUserAdmin(current.email, current.emailVerified)) {
+    throw new Error('Access denied. Only the authorized administrator account may perform this action.');
+  }
 }
 
 function sanitizeSection(section: string, gradeLevel: GradeLevel): string {
@@ -354,6 +361,10 @@ export function subscribeStudentsFromFirestore(
   onUpdate: (bundle: StudentFirestoreBundle) => void,
   onError: (error: Error) => void,
 ): () => void {
+  if (!isAdmin || !isUserAdmin(auth.currentUser?.email, auth.currentUser?.emailVerified)) {
+    onError(new Error('Access denied. Only the authorized administrator account may view student records.'));
+    return () => {};
+  }
   const studentsPath = 'students';
   const codesPath = 'studentCodes';
   const studentsQuery = isAdmin
@@ -606,6 +617,7 @@ export async function createStudentInFirestore(
   classSection: string,
   customId?: string,
 ): Promise<StudentRecord> {
+  assertAdminSession();
   const safeId = customId && /^[a-zA-Z0-9_\-]+$/.test(customId) ? customId : `stu-${Date.now()}`;
   const safeName = sanitizeName(name);
   const safeGrade = sanitizeGradeLevel(gradeLevel, classSection);
@@ -1184,6 +1196,10 @@ export function subscribeTeacherPortalCode(
   onUpdate: (record: TeacherPortalCodeRecord | null) => void,
   onError?: (error: Error) => void,
 ): () => void {
+  if (!isUserAdmin(auth.currentUser?.email, auth.currentUser?.emailVerified)) {
+    onUpdate(null);
+    return () => {};
+  }
   const teacherCodesPath = 'teacherPortalCodes';
   const teacherCodesQuery = query(collection(db, teacherCodesPath), where('ownerUid', '==', uid));
 
@@ -1233,6 +1249,7 @@ export async function createOrUpdateTeacherPortalCode(params: {
   currentCode?: string;
   existingStudentCodes?: Set<string>;
 }): Promise<TeacherPortalCodeRecord> {
+  assertAdminSession();
   const { uid, teacherName, requestedCode, currentCode, existingStudentCodes } = params;
 
   let nextCode: string;
@@ -1320,6 +1337,7 @@ export async function createOrUpdateTeacherPortalCode(params: {
 }
 
 export async function toggleTeacherPortalCodeActive(code: string, active: boolean): Promise<void> {
+  assertAdminSession();
   if (!isValidStudentCodeFormat(code)) {
     throw new Error('Invalid teacher code format.');
   }

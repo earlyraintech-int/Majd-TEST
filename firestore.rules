@@ -35,10 +35,9 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerifiedUser() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'adomaaesther00@gmail.com'
-      );
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'adomaaesther00@gmail.com';
     }
 
     // -----------------------------------------------------------------------
@@ -357,8 +356,7 @@ service cloud.firestore {
     // Collection Rules
     // -----------------------------------------------------------------------
     match /admins/{adminId} {
-      allow get: if isValidId(adminId) && isVerifiedUser() && (request.auth.uid == adminId || isAdmin());
-      allow list, create, update, delete: if false;
+      allow read, write: if false;
     }
 
     match /portalSpotlight/{spotlightId} {
@@ -366,145 +364,91 @@ service cloud.firestore {
       allow list: if false;
 
       allow create: if spotlightId == 'topLearners'
-        && isVerifiedUser()
         && isAdmin()
         && isValidPortalSpotlight(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if spotlightId == 'topLearners'
-        && isVerifiedUser()
         && isAdmin()
         && isValidPortalSpotlight(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
 
       allow delete: if spotlightId == 'topLearners'
-        && isVerifiedUser()
         && isAdmin();
     }
 
     match /students/{studentId} {
       allow get: if isValidId(studentId)
-        && isVerifiedUser()
-        && (existing().ownerUid == request.auth.uid || isAdmin());
+        && isAdmin();
 
-      allow list: if isVerifiedUser()
-        && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isAdmin();
 
       allow create: if isValidId(studentId)
-        && isVerifiedUser()
+        && isAdmin()
         && isValidStudent(incoming())
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isValidId(studentId)
-        && isVerifiedUser()
+        && isAdmin()
         && isValidStudent(incoming())
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() ||
-          (
-            existing().ownerUid == request.auth.uid && (
-              // Action: Toggle Checklist
-              incoming().diff(existing()).affectedKeys().hasOnly(['checklistIds', 'updatedAt']) ||
-              // Action: Record Pre-Revision Summary
-              incoming().diff(existing()).affectedKeys().hasOnly(['preScore', 'preTotal', 'prePercentage', 'preDurationSeconds', 'preCompletedAt', 'updatedAt']) ||
-              // Action: Record Post-Revision Summary
-              incoming().diff(existing()).affectedKeys().hasOnly(['postScore', 'postTotal', 'postPercentage', 'postDurationSeconds', 'postCompletedAt', 'updatedAt']) ||
-              // Action: Update Student Profile Details
-              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'classSection', 'gradeLevel', 'updatedAt']) ||
-              // Action: Assign or Update Student Portal Code
-              incoming().diff(existing()).affectedKeys().hasOnly(['studentCode', 'updatedAt'])
-            )
-          )
-        );
+        && incoming().updatedAt == request.time;
 
       allow delete: if isValidId(studentId)
-        && isVerifiedUser()
-        && (isAdmin() || existing().ownerUid == request.auth.uid);
+        && isAdmin();
 
       match /attempts/{attemptId} {
         allow get: if isValidId(studentId)
           && isValidId(attemptId)
-          && isVerifiedUser()
-          && (isAdmin() || existing().ownerUid == request.auth.uid);
+          && isAdmin();
 
-        allow list: if isVerifiedUser()
-          && (isAdmin() || existing().ownerUid == request.auth.uid);
+        allow list: if isAdmin();
 
         allow create: if isValidId(studentId)
           && isValidId(attemptId)
-          && isVerifiedUser()
+          && isAdmin()
           && isValidAttempt(incoming(), studentId)
           && incoming().ownerUid == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/students/$(studentId))
-          && (
-            isAdmin() ||
-            get(/databases/$(database)/documents/students/$(studentId)).data.ownerUid == request.auth.uid
-          );
+          && exists(/databases/$(database)/documents/students/$(studentId));
 
         allow update: if isValidId(studentId)
           && isValidId(attemptId)
-          && isVerifiedUser()
+          && isAdmin()
           && isValidAttempt(incoming(), studentId)
           && incoming().ownerUid == existing().ownerUid
           && incoming().studentId == existing().studentId
           && incoming().phase == existing().phase
           && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && (
-            isAdmin() ||
-            (
-              get(/databases/$(database)/documents/students/$(studentId)).data.ownerUid == request.auth.uid &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'score',
-                'totalQuestions',
-                'percentage',
-                'durationSeconds',
-                'completedAt',
-                'answersMap',
-                'updatedAt'
-              ])
-            )
-          );
+          && incoming().updatedAt == request.time;
 
         allow delete: if isValidId(studentId)
           && isValidId(attemptId)
-          && isVerifiedUser()
-          && (
-            isAdmin() ||
-            existing().ownerUid == request.auth.uid ||
-            get(/databases/$(database)/documents/students/$(studentId)).data.ownerUid == request.auth.uid
-          );
+          && isAdmin();
       }
     }
 
     match /studentCodes/{code} {
       allow get: if isValidStudentCode(code) && (
-        (isVerifiedUser() && (isAdmin() || existing().ownerUid == request.auth.uid)) ||
+        isAdmin() ||
         existing().active == true
       );
 
-      allow list: if isVerifiedUser()
-        && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isAdmin();
 
       allow create: if isValidStudentCode(code)
-        && isVerifiedUser()
+        && isAdmin()
         && isValidStudentCodeDoc(incoming(), code)
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
-        && (
-          isAdmin() ||
-          get(/databases/$(database)/documents/students/$(incoming().studentId)).data.ownerUid == request.auth.uid
-        );
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId));
 
       allow update: if isValidStudentCode(code)
         && isValidStudentCodeDoc(incoming(), code)
@@ -514,7 +458,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isVerifiedUser() && (isAdmin() || existing().ownerUid == request.auth.uid)) ||
+          isAdmin() ||
           (
             existing().active == true &&
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -544,17 +488,14 @@ service cloud.firestore {
         );
 
       allow delete: if isValidStudentCode(code)
-        && isVerifiedUser()
-        && (isAdmin() || existing().ownerUid == request.auth.uid);
+        && isAdmin();
 
       match /activityLogs/{logId} {
         allow get: if isValidStudentCode(code)
           && isValidId(logId)
-          && isVerifiedUser()
-          && (isAdmin() || existing().ownerUid == request.auth.uid);
+          && isAdmin();
 
-        allow list: if isVerifiedUser()
-          && (isAdmin() || existing().ownerUid == request.auth.uid);
+        allow list: if isAdmin();
 
         allow create: if isValidStudentCode(code)
           && isValidId(logId)
@@ -568,49 +509,35 @@ service cloud.firestore {
 
         allow delete: if isValidStudentCode(code)
           && isValidId(logId)
-          && isVerifiedUser()
-          && (isAdmin() || existing().ownerUid == request.auth.uid);
+          && isAdmin();
       }
     }
 
     match /teacherPortalCodes/{code} {
       allow get: if isValidStudentCode(code) && (
-        (isVerifiedUser() && (isAdmin() || existing().ownerUid == request.auth.uid)) ||
+        isAdmin() ||
         existing().active == true
       );
 
-      allow list: if isVerifiedUser()
-        && (isAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isAdmin();
 
       allow create: if isValidStudentCode(code)
-        && isVerifiedUser()
+        && isAdmin()
         && isValidTeacherPortalCodeDoc(incoming(), code)
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isValidStudentCode(code)
-        && isVerifiedUser()
+        && isAdmin()
         && isValidTeacherPortalCodeDoc(incoming(), code)
         && incoming().code == existing().code
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin() ||
-          (
-            existing().ownerUid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'teacherName',
-              'active',
-              'updatedAt'
-            ])
-          )
-        );
+        && incoming().updatedAt == request.time;
 
       allow delete: if isValidStudentCode(code)
-        && isVerifiedUser()
-        && (isAdmin() || existing().ownerUid == request.auth.uid);
+        && isAdmin();
     }
   }
 }

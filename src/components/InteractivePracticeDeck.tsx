@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  Clock,
   Cpu,
   Delete,
   Eye,
@@ -171,22 +170,13 @@ export function InteractivePracticeDeck({
   // -------------------------------------------------------------------------
   // MODE 1: Flashcards Studio State
   // -------------------------------------------------------------------------
-  const MIN_FLASHCARD_STUDY_MS = 4000;
-
   const [cardQueue, setCardQueue] = useState<VocabularyTerm[]>(activeVocabulary);
   const [cardIdx, setCardIdx] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
-  const [hasFlippedCurrentCard, setHasFlippedCurrentCard] = useState(false);
   const [masteredTerms, setMasteredTerms] = useState<string[]>([]);
-  const [studiedTerms, setStudiedTerms] = useState<string[]>([]);
-  const [flashcardStarNotice, setFlashcardStarNotice] = useState('');
-  const [deckCompletionOutcome, setDeckCompletionOutcome] = useState<'none' | 'earned' | 'too_fast' | 'already_rewarded'>('none');
   const [flashcardView, setFlashcardView] = useState<'single' | 'grid'>('single');
   const [pictureQuiz, setPictureQuiz] = useState(false);
   const [gridFlippedTerms, setGridFlippedTerms] = useState<Record<string, boolean>>({});
-  const cardShownAtRef = useRef<number>(Date.now());
-  const rewardedFlashcardTermsRef = useRef<Set<string>>(new Set());
-  const rewardedFlashcardDecksRef = useRef<Set<string>>(new Set());
 
   // Shared Browser Web Speech API Voice Reader
   const {
@@ -202,13 +192,8 @@ export function InteractivePracticeDeck({
     setCardQueue(activeVocabulary);
     setCardIdx(0);
     setIsFlipped(false);
-    setHasFlippedCurrentCard(false);
     setMasteredTerms([]);
-    setStudiedTerms([]);
-    setFlashcardStarNotice('');
-    setDeckCompletionOutcome('none');
     setGridFlippedTerms({});
-    cardShownAtRef.current = Date.now();
     return () => {
       stopSpeaking();
     };
@@ -257,12 +242,6 @@ export function InteractivePracticeDeck({
     stopSpeaking,
   ]);
 
-  useEffect(() => {
-    if (mode !== 'flashcards' || flashcardView !== 'single') return;
-    cardShownAtRef.current = Date.now();
-    setHasFlippedCurrentCard(false);
-  }, [mode, flashcardView, cardIdx, currentCard?.term, cardQueue.length]);
-
   const handleToggleSpeak = () => {
     if (isFlashcardSpeaking) {
       stopSpeaking();
@@ -274,86 +253,32 @@ export function InteractivePracticeDeck({
   const handleMarkCardGotIt = () => {
     if (!currentCard) return;
 
-    const elapsedMs = Date.now() - cardShownAtRef.current;
-    const studiedThisCard = hasFlippedCurrentCard && elapsedMs >= MIN_FLASHCARD_STUDY_MS;
-    const nextStudiedTerms =
-      studiedThisCard && !studiedTerms.includes(currentCard.term)
-        ? [...studiedTerms, currentCard.term]
-        : studiedTerms;
-
-    if (studiedThisCard && !studiedTerms.includes(currentCard.term)) {
-      setStudiedTerms(nextStudiedTerms);
-    }
-
     if (!masteredTerms.includes(currentCard.term)) {
       setMasteredTerms((prev) => [...prev, currentCard.term]);
     }
 
     const nextQueue = cardQueue.filter((_, i) => i !== cardIdx);
-    const termKey = `${gradeLevel}:${currentCard.term}`;
-    const deckKey = `${gradeLevel}:${effectiveStrandFilter}`;
 
     if (nextQueue.length === 0) {
-      const requiredStudiedCount = Math.max(1, Math.ceil(activeVocabulary.length * 0.8));
-      const alreadyRewardedDeck = rewardedFlashcardDecksRef.current.has(deckKey);
-
-      if (nextStudiedTerms.length >= requiredStudiedCount && studiedThisCard && !alreadyRewardedDeck) {
-        rewardedFlashcardDecksRef.current.add(deckKey);
-        addKidStars(3);
-        playCelebrationFanfare();
-        setDeckCompletionOutcome('earned');
-        setFlashcardStarNotice('');
-        void recordStudentPortalActivity({
-          activityType: 'flashcard',
-          summary: `Completed ${gradeLabel} Flashcards (${activeVocabulary.length} terms)`,
-          gradeLevel,
-          starsDelta: 3,
-        });
-      } else if (alreadyRewardedDeck) {
-        setDeckCompletionOutcome('already_rewarded');
-        setFlashcardStarNotice('');
-        void recordStudentPortalActivity({
-          activityType: 'flashcard',
-          summary: `Reviewed ${gradeLabel} Flashcards (${activeVocabulary.length} terms)`,
-          gradeLevel,
-          starsDelta: 0,
-        });
-      } else {
-        setDeckCompletionOutcome('too_fast');
-        setFlashcardStarNotice('');
-        void recordStudentPortalActivity({
-          activityType: 'flashcard',
-          summary: `Skimmed ${gradeLabel} Flashcards (moved too quickly, 0 stars)`,
-          gradeLevel,
-          starsDelta: 0,
-        });
-      }
-    } else if (studiedThisCard) {
-      if (!rewardedFlashcardTermsRef.current.has(termKey)) {
-        rewardedFlashcardTermsRef.current.add(termKey);
-        addKidStars(1);
-        playHappyDing();
-      }
-      setFlashcardStarNotice('');
+      playCelebrationFanfare();
+      void recordStudentPortalActivity({
+        activityType: 'flashcard',
+        summary: `Reviewed ${gradeLabel} Flashcards (${activeVocabulary.length} terms)`,
+        gradeLevel,
+        starsDelta: 0,
+      });
     } else {
-      setFlashcardStarNotice(
-        !hasFlippedCurrentCard
-          ? 'No star earned — flip the card to read the meaning and study for 4 seconds first.'
-          : 'Moved too quickly — spend at least 4 seconds studying a card to earn a star.',
-      );
+      playHappyDing();
     }
 
     setCardQueue(nextQueue);
     setCardIdx((prev) => (nextQueue.length > 0 ? prev % nextQueue.length : 0));
     setIsFlipped(false);
-    setHasFlippedCurrentCard(false);
   };
 
   const handleReviewCardAgain = () => {
     if (!currentCard) return;
     setIsFlipped(false);
-    setHasFlippedCurrentCard(false);
-    setFlashcardStarNotice('');
     if (cardQueue.length <= 1) return;
     const remaining = cardQueue.filter((_, i) => i !== cardIdx);
     const insertPos = Math.min(cardIdx + 2, remaining.length);
@@ -371,27 +296,18 @@ export function InteractivePracticeDeck({
     const source = remaining.length > 0 ? remaining : activeVocabulary;
     if (remaining.length === 0) {
       setMasteredTerms([]);
-      setStudiedTerms([]);
-      setDeckCompletionOutcome('none');
     }
     setCardQueue(shuffleArray(source));
     setCardIdx(0);
     setIsFlipped(false);
-    setHasFlippedCurrentCard(false);
-    setFlashcardStarNotice('');
   };
 
   const handleResetDeck = () => {
     setCardQueue(activeVocabulary);
     setCardIdx(0);
     setIsFlipped(false);
-    setHasFlippedCurrentCard(false);
     setMasteredTerms([]);
-    setStudiedTerms([]);
-    setFlashcardStarNotice('');
-    setDeckCompletionOutcome('none');
     setGridFlippedTerms({});
-    cardShownAtRef.current = Date.now();
   };
 
   // -------------------------------------------------------------------------
@@ -429,16 +345,14 @@ export function InteractivePracticeDeck({
       setSelectedTerm(null);
       setMatchWrongPair(null);
       if (nextMatched.length === matchRoundTerms.length && matchRoundTerms.length > 0) {
-        addKidStars(3);
         playCelebrationFanfare();
         void recordStudentPortalActivity({
           activityType: 'game',
           summary: `Finished ${gradeLabel} Term Match (${matchRoundTerms.length} pairs)`,
           gradeLevel,
-          starsDelta: Math.min(100, matchRoundTerms.length + 2),
+          starsDelta: 0,
         });
       } else {
-        addKidStars(1);
         playHappyDing();
       }
     } else {
@@ -1243,14 +1157,7 @@ export function InteractivePracticeDeck({
 
                   <button
                     type="button"
-                    onClick={() => {
-                      const next = !isFlipped;
-                      setIsFlipped(next);
-                      if (next) {
-                        setHasFlippedCurrentCard(true);
-                        setFlashcardStarNotice('');
-                      }
-                    }}
+                    onClick={() => setIsFlipped((prev) => !prev)}
                     className="w-full min-h-[260px] p-6 sm:p-8 text-center flex flex-col items-center justify-center gap-4 hover:bg-slate-50/40 rounded-b-xl"
                   >
                     {!isFlipped ? (
@@ -1291,21 +1198,12 @@ export function InteractivePracticeDeck({
                   </button>
                 </div>
 
-                {flashcardStarNotice && (
-                  <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
-                    <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                    <span>{flashcardStarNotice}</span>
-                  </div>
-                )}
-
                 {/* Controls */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <button
                     type="button"
                     onClick={() => {
                       setIsFlipped(false);
-                      setHasFlippedCurrentCard(false);
-                      setFlashcardStarNotice('');
                       setCardIdx((prev) => (prev > 0 ? prev - 1 : cardQueue.length - 1));
                     }}
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
@@ -1335,46 +1233,16 @@ export function InteractivePracticeDeck({
                 </div>
               </>
             ) : (
-              <div
-                className={`rounded-xl border py-10 px-6 text-center space-y-3 ${
-                  deckCompletionOutcome === 'too_fast'
-                    ? 'border-amber-200 bg-amber-50/60'
-                    : 'border-emerald-200 bg-emerald-50/60'
-                }`}
-              >
-                <div
-                  className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl ${
-                    deckCompletionOutcome === 'too_fast'
-                      ? 'bg-amber-200 text-amber-900'
-                      : 'bg-amber-400 text-amber-950'
-                  }`}
-                >
-                  {deckCompletionOutcome === 'too_fast' ? (
-                    <Clock className="h-7 w-7" />
-                  ) : (
-                    <Trophy className="h-7 w-7" />
-                  )}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 py-10 px-6 text-center space-y-3">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-400 text-amber-950">
+                  <Trophy className="h-7 w-7" />
                 </div>
                 <div className="text-xl font-bold text-slate-900">
-                  {deckCompletionOutcome === 'too_fast'
-                    ? `Finished ${activeVocabulary.length} ${gradeLabel} Flashcards`
-                    : `Yay! All ${activeVocabulary.length} ${gradeLabel} Terms Mastered!`}
+                  Yay! All {activeVocabulary.length} {gradeLabel} Terms Mastered!
                 </div>
-                {deckCompletionOutcome === 'earned' ? (
-                  <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-700">
-                    <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
-                    <span>+3 Bonus Stars Earned!</span>
-                  </p>
-                ) : deckCompletionOutcome === 'already_rewarded' ? (
-                  <p className="text-xs font-medium text-slate-600">
-                    Deck reviewed again — completion stars were already awarded for this session.
-                  </p>
-                ) : (
-                  <p className="mx-auto max-w-md text-xs font-medium leading-relaxed text-amber-900">
-                    No bonus stars earned because you moved through the flashcards too quickly. Flip each card and spend
-                    at least 4 seconds reading its meaning to score stars.
-                  </p>
-                )}
+                <p className="text-xs font-medium text-slate-600">
+                  Practice mode complete — flashcards help you revise without awarding stars.
+                </p>
                 <div>
                   <button
                     type="button"
@@ -1485,7 +1353,7 @@ export function InteractivePracticeDeck({
             <div>
               <h3 className="text-base font-semibold text-slate-900">Match Each Picture Term to Its Meaning</h3>
               <p className="mt-0.5 text-xs text-slate-600">
-                Tap a picture term on the left, then tap its matching meaning on the right to earn stars.
+                Tap a picture term on the left, then tap its matching meaning on the right to practice vocabulary.
               </p>
             </div>
             <div className="flex items-center gap-4 text-xs">
@@ -1515,11 +1383,8 @@ export function InteractivePracticeDeck({
                 <Trophy className="h-7 w-7" />
               </div>
               <div className="text-xl font-bold text-slate-900">All {matchRoundTerms.length} Pairs Matched!</div>
-              <p className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-amber-700">
-                <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
-                <span>
-                  +3 Bonus Stars · Finished in <span className="font-mono-tabular">{matchAttempts}</span> tries!
-                </span>
+              <p className="text-xs font-medium text-slate-600">
+                Finished in <span className="font-mono-tabular font-semibold text-slate-800">{matchAttempts}</span> tries! Practice mode — no stars awarded for matching.
               </p>
               <div>
                 <button
