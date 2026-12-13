@@ -39,6 +39,7 @@ import {
   isValidStudentCodeFormat,
   normalizeStudentCode,
   notifyPortalSpotlightUpdated,
+  sanitizeCompletedActivityKey,
   sanitizeDisabledActivities,
   sanitizeDisabledWorksheetStrands,
   sanitizeWeakStrandIds,
@@ -160,6 +161,7 @@ function parseStudentCodeDoc(codeId: string, data: Record<string, unknown>): Stu
     flashcardsReviewed: readCount(data.flashcardsReviewed),
     lastActivityLabel: typeof data.lastActivityLabel === 'string' ? data.lastActivityLabel : '',
     lastActivityAt: typeof data.lastActivityAt === 'string' ? data.lastActivityAt : '',
+    lastCompletedActivityKey: sanitizeCompletedActivityKey(data.lastCompletedActivityKey),
     weakStrandIds: sanitizeWeakStrandIds(data.weakStrandIds),
     disabledActivities: sanitizeDisabledActivities(data.disabledActivities),
     disabledWorksheetStrands: sanitizeDisabledWorksheetStrands(data.disabledWorksheetStrands),
@@ -791,6 +793,11 @@ async function createStudentCodeDocument(params: {
 
   if (alreadyBonusAwarded || shouldGrantBonus) {
     postPatch.postBonusAwarded = true;
+  }
+
+  const preservedCompletedActivityKey = sanitizeCompletedActivityKey(preserveStats?.lastCompletedActivityKey);
+  if (preservedCompletedActivityKey) {
+    postPatch.lastCompletedActivityKey = preservedCompletedActivityKey;
   }
 
   const initialStars = Math.min(

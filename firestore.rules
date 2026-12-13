@@ -177,6 +177,7 @@ service cloud.firestore {
           'flashcardsReviewed',
           'lastActivityLabel',
           'lastActivityAt',
+          'lastCompletedActivityKey',
           'weakStrandIds',
           'disabledActivities',
           'disabledWorksheetStrands',
@@ -207,6 +208,7 @@ service cloud.firestore {
         && data.flashcardsReviewed is int && data.flashcardsReviewed >= 0 && data.flashcardsReviewed <= 100000
         && data.lastActivityLabel is string && data.lastActivityLabel.size() <= 120
         && data.lastActivityAt is string && data.lastActivityAt.size() <= 40
+        && (!('lastCompletedActivityKey' in data) || (data.lastCompletedActivityKey is string && data.lastCompletedActivityKey.size() <= 64))
         && (!('weakStrandIds' in data) || (
           data.weakStrandIds is list &&
           data.weakStrandIds.size() <= 6 &&
@@ -484,6 +486,7 @@ service cloud.firestore {
               'flashcardsReviewed',
               'lastActivityLabel',
               'lastActivityAt',
+              'lastCompletedActivityKey',
               'updatedAt'
             ]) &&
             incoming().starsEarned >= existing().starsEarned &&

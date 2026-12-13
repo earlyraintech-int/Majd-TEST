@@ -6,6 +6,7 @@ import {
   Blocks,
   Cable,
   CheckCircle2,
+  Clock,
   Cpu,
   Delete,
   GripVertical,
@@ -41,6 +42,10 @@ import { SpeakButton } from './SpeakButton';
 interface StemLabViewProps {
   gradeLevel: GradeLevel;
   gradeLabel: string;
+  cooldownBlocked?: boolean;
+  otherModeOptions?: Array<{ id: string; label: string }>;
+  onSwitchPracticeMode?: (modeId: string) => void;
+  onOpenWorksheets?: () => void;
 }
 
 const BLOCK_STYLES: Record<StemBlockCategory, string> = {
@@ -101,7 +106,14 @@ function getTaskShortType(task: StemLabTask): string {
   return 'Circuit';
 }
 
-export function StemLabView({ gradeLevel, gradeLabel }: StemLabViewProps) {
+export function StemLabView({
+  gradeLevel,
+  gradeLabel,
+  cooldownBlocked = false,
+  otherModeOptions = [],
+  onSwitchPracticeMode,
+  onOpenWorksheets,
+}: StemLabViewProps) {
   const tasks = useMemo(() => getStemLabTasksForGrade(gradeLevel), [gradeLevel]);
   const [taskIndex, setTaskIndex] = useState(0);
   const [solvedTaskIds, setSolvedTaskIds] = useState<string[]>([]);
@@ -132,6 +144,7 @@ export function StemLabView({ gradeLevel, gradeLabel }: StemLabViewProps) {
         summary: summaryText,
         gradeLevel,
         starsDelta: earnedStars,
+        completedActivityKey: next.length >= tasks.length ? 'practice:stemlab' : undefined,
       });
       return next;
     });
@@ -141,6 +154,46 @@ export function StemLabView({ gradeLevel, gradeLabel }: StemLabViewProps) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
         Hands-on STEM Lab challenges are tailored for Grades 3–6. Try Flashcards, Term Match, or Word Scramble above!
+      </div>
+    );
+  }
+
+  if (cooldownBlocked && !allSolved) {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-8 text-center space-y-4">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+          <Clock className="h-6 w-6" />
+        </div>
+        <div className="space-y-1.5">
+          <h3 className="text-base font-bold text-slate-900">Try Another Activity First!</h3>
+          <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-700">
+            You just completed <strong>STEM Lab</strong>. Complete any other practice game or worksheet first before
+            repeating this one!
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {otherModeOptions.slice(0, 4).map((opt) => (
+            <button
+              key={`stem-switch-${opt.id}`}
+              type="button"
+              onClick={() => onSwitchPracticeMode?.(opt.id)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-cyan-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-cyan-950 hover:bg-cyan-50 whitespace-nowrap shrink-0"
+            >
+              <span>Play {opt.label}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          ))}
+          {onOpenWorksheets && (
+            <button
+              type="button"
+              onClick={onOpenWorksheets}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0E7490] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#155E75] whitespace-nowrap shrink-0"
+            >
+              <span>Go to Worksheets</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -244,32 +297,67 @@ export function StemLabView({ gradeLevel, gradeLabel }: StemLabViewProps) {
 
       {/* Footer Navigation & Grade Lab Celebration */}
       {allSolved && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-5 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-700 shrink-0">
-              <Trophy className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="text-sm font-bold text-slate-900">
-                {gradeLabel} STEM Lab Complete!
+        <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-700 shrink-0">
+                <Trophy className="h-5 w-5" />
               </div>
-              <div className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
-                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
-                <span>You completed every interactive coding, spreadsheet, and circuit challenge!</span>
+              <div>
+                <div className="text-sm font-bold text-slate-900">
+                  {gradeLabel} STEM Lab Complete!
+                </div>
+                <div className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800">
+                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+                  <span>You completed every interactive coding, spreadsheet, and circuit challenge!</span>
+                </div>
               </div>
             </div>
+            {cooldownBlocked ? (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900">
+                <Clock className="h-3.5 w-3.5 shrink-0" />
+                <span>Complete another activity first to replay</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setSolvedTaskIds([]);
+                  setTaskIndex(0);
+                }}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Replay All Challenges</span>
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setSolvedTaskIds([]);
-              setTaskIndex(0);
-            }}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Replay All Challenges</span>
-          </button>
+          {cooldownBlocked && (otherModeOptions.length > 0 || onOpenWorksheets) && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-emerald-200/80 pt-3">
+              <span className="text-xs font-semibold text-slate-700 mr-1">Switch to:</span>
+              {otherModeOptions.slice(0, 3).map((opt) => (
+                <button
+                  key={`stem-done-switch-${opt.id}`}
+                  type="button"
+                  onClick={() => onSwitchPracticeMode?.(opt.id)}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-cyan-300 bg-white px-3 py-1 text-xs font-semibold text-cyan-950 hover:bg-cyan-50 whitespace-nowrap shrink-0"
+                >
+                  <span>{opt.label}</span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              ))}
+              {onOpenWorksheets && (
+                <button
+                  type="button"
+                  onClick={onOpenWorksheets}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#0E7490] px-3 py-1 text-xs font-semibold text-white hover:bg-[#155E75] whitespace-nowrap shrink-0"
+                >
+                  <span>Worksheets</span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

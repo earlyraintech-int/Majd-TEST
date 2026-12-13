@@ -177,6 +177,25 @@ export function ParentPortalView({
     [linkedStudent, strands, gradeLevel],
   );
 
+  const unlockedPracticeCount = useMemo(() => {
+    const baseModes = ['flashcards', 'match', 'sorter', 'challenge', 'beatclock', 'scramble'];
+    if (isStemLabSupportedGrade(gradeLevel)) baseModes.push('stemlab');
+    const disabledSet = new Set<string>(portalLocks.disabledActivities);
+    return baseModes.filter((m) => !disabledSet.has(m)).length;
+  }, [gradeLevel, portalLocks.disabledActivities]);
+
+  const unlockedWorksheetCount = useMemo(() => {
+    if (portalLocks.allWorksheetsFlag) return 0;
+    const disabledSet = new Set<string>(portalLocks.disabledWorksheetStrands);
+    return strands.filter((s) => !disabledSet.has(s.id)).length;
+  }, [strands, portalLocks.allWorksheetsFlag, portalLocks.disabledWorksheetStrands]);
+
+  const canSwitchToOtherActivity = Boolean(
+    linkedStudent && !linkedStudent.isTeacherPreview && unlockedPracticeCount + unlockedWorksheetCount > 1,
+  );
+  const activeLastCompletedActivityKey =
+    linkedStudent && !linkedStudent.isTeacherPreview ? linkedStudent.lastCompletedActivityKey : undefined;
+
   useEffect(() => {
     if (!selectedGrade) return;
     const isCurrentLocked =
@@ -876,6 +895,9 @@ export function ParentPortalView({
           disabledStrandIds={portalLocks.disabledWorksheetStrands}
           allWorksheetsDisabled={portalLocks.allWorksheetsFlag}
           notesDisabled={portalLocks.notesLocked}
+          lastCompletedActivityKey={activeLastCompletedActivityKey}
+          canSwitchToOtherActivity={canSwitchToOtherActivity}
+          onOpenPractice={!portalLocks.practiceLocked ? () => onChangePage('practice') : undefined}
           onSelectStrand={(strandId) => setSelectedStrandFilter(strandId)}
           onOpenNotesForStrand={(strandId) => {
             setSelectedStrandFilter(strandId);
@@ -897,6 +919,9 @@ export function ParentPortalView({
           weakStrandSet={weakStrandSet}
           weakStrandIds={linkedWeakStrandIds}
           disabledActivities={portalLocks.disabledActivities}
+          lastCompletedActivityKey={activeLastCompletedActivityKey}
+          canSwitchToOtherActivity={canSwitchToOtherActivity}
+          onOpenWorksheets={!portalLocks.worksheetsLocked ? () => onChangePage('worksheets') : undefined}
           hideHeader={true}
         />
       )}

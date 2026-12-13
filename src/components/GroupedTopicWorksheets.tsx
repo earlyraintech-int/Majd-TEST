@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   BookOpen,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   FileText,
@@ -34,6 +36,9 @@ interface GroupedTopicWorksheetsProps {
   disabledStrandIds?: StrandId[];
   allWorksheetsDisabled?: boolean;
   notesDisabled?: boolean;
+  lastCompletedActivityKey?: string;
+  canSwitchToOtherActivity?: boolean;
+  onOpenPractice?: () => void;
 }
 
 export function GroupedTopicWorksheets({
@@ -45,6 +50,9 @@ export function GroupedTopicWorksheets({
   disabledStrandIds = [],
   allWorksheetsDisabled = false,
   notesDisabled = false,
+  lastCompletedActivityKey,
+  canSwitchToOtherActivity = false,
+  onOpenPractice,
 }: GroupedTopicWorksheetsProps) {
   const gradeConfig = getGradeConfig(gradeLevel);
   const { strands, units, vocabulary, checklist, questions } = gradeConfig;
@@ -77,6 +85,8 @@ export function GroupedTopicWorksheets({
     [orderedStrands, disabledStrandSet, allWorksheetsDisabled],
   );
 
+  const activeCooldownKey = canSwitchToOtherActivity ? lastCompletedActivityKey : undefined;
+
   const initialStrand = useMemo(() => {
     if (
       selectedStrandId &&
@@ -87,12 +97,19 @@ export function GroupedTopicWorksheets({
     ) {
       return selectedStrandId;
     }
+    if (activeCooldownKey) {
+      const nonCooldownStrand = enabledStrands.find(
+        (s) => `worksheet:${gradeLevel}:${s.id}` !== activeCooldownKey,
+      );
+      if (nonCooldownStrand) return nonCooldownStrand.id;
+    }
     return enabledStrands[0]?.id ?? orderedStrands[0]?.id ?? strands[0]?.id ?? '';
-  }, [selectedStrandId, strands, orderedStrands, enabledStrands, disabledStrandSet]);
+  }, [selectedStrandId, strands, orderedStrands, enabledStrands, disabledStrandSet, activeCooldownKey, gradeLevel]);
 
   const [activeStrandId, setActiveStrandId] = useState<StrandId | string>(initialStrand);
   const [selectedMatchTerm, setSelectedMatchTerm] = useState<string | null>(null);
   const [matchedVocabTerms, setMatchedVocabTerms] = useState<string[]>([]);
+  const [inProgressMatchCompletedInMount, setInProgressMatchCompletedInMount] = useState(false);
   const [matchWrongPair, setMatchWrongPair] = useState<{ term: string; meaningTerm: string } | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [checkedQuiz, setCheckedQuiz] = useState(false);
@@ -119,6 +136,7 @@ export function GroupedTopicWorksheets({
   useEffect(() => {
     setSelectedMatchTerm(null);
     setMatchedVocabTerms([]);
+    setInProgressMatchCompletedInMount(false);
     setMatchWrongPair(null);
     setQuizAnswers({});
     setCheckedQuiz(false);
@@ -130,6 +148,17 @@ export function GroupedTopicWorksheets({
   }, [gradeLevel, activeStrandId]);
 
   const activeStrand = strands.find((s) => s.id === activeStrandId) ?? strands[0];
+  const currentWorksheetKey = activeStrand ? `worksheet:${gradeLevel}:${activeStrand.id}` : '';
+  const isWorksheetCooldownBlocked = Boolean(
+    activeCooldownKey && currentWorksheetKey && activeCooldownKey === currentWorksheetKey,
+  );
+  const otherEnabledStrands = useMemo(
+    () =>
+      enabledStrands.filter(
+        (s) => s.id !== activeStrand?.id && `worksheet:${gradeLevel}:${s.id}` !== activeCooldownKey,
+      ),
+    [enabledStrands, activeStrand?.id, gradeLevel, activeCooldownKey],
+  );
 
   const groupedUnits = useMemo(
     () => units.filter((u) => u.strandId === activeStrand?.id),
@@ -179,6 +208,7 @@ export function GroupedTopicWorksheets({
   const handleResetWorksheet = () => {
     setSelectedMatchTerm(null);
     setMatchedVocabTerms([]);
+    setInProgressMatchCompletedInMount(false);
     setMatchWrongPair(null);
     setQuizAnswers({});
     setCheckedQuiz(false);
@@ -207,12 +237,14 @@ export function GroupedTopicWorksheets({
       if (nextCount === groupedVocab.length) {
         const firestoreDelta = Math.max(0, nextTargetStars - awardedFirestoreStars);
         playCelebrationFanfare();
+        setInProgressMatchCompletedInMount(true);
         setAwardedFirestoreStars((prev) => prev + firestoreDelta);
         void recordStudentPortalActivity({
           activityType: 'worksheet',
           summary: `Completed ${activeStrand?.shortTitle ?? gradeConfig.label} Vocab Match`,
           gradeLevel,
           starsDelta: Math.min(100, firestoreDelta),
+          completedActivityKey: currentWorksheetKey || undefined,
         });
       } else {
         playHappyDing();
@@ -271,6 +303,9 @@ export function GroupedTopicWorksheets({
           {orderedStrands.map((strand) => {
             const isLocked = allWorksheetsDisabled || disabledStrandSet.has(strand.id);
             const isActive = !isLocked && strand.id === activeStrand.id;
+            const isDoneLast =
+              !isLocked &&
+              Boolean(activeCooldownKey && activeCooldownKey === `worksheet:${gradeLevel}:${strand.id}`);
             const priorityIdx = weakRankMap.get(strand.id);
             const isPriority = priorityIdx !== undefined;
             const topicQCount = questions.filter((q) => q.strandId === strand.id).length;
@@ -280,18 +315,28 @@ export function GroupedTopicWorksheets({
                 key={strand.id}
                 type="button"
                 disabled={isLocked}
-                title={isLocked ? 'Locked by teacher' : undefined}
+                title={
+                  isLocked
+                    ? 'Locked by teacher'
+                    : isDoneLast
+                      ? 'Completed last — complete another activity first before repeating'
+                      : undefined
+                }
                 onClick={() => handleSelectStrandTab(strand.id)}
                 className={`worksheet-topic-card flex flex-col justify-between rounded-xl border p-3.5 text-left transition-colors ${
                   isLocked
                     ? 'cursor-not-allowed border-slate-200 bg-slate-100/90 opacity-70'
                     : isActive
-                      ? isPriority
-                        ? 'border-[#D97706] bg-amber-50'
-                        : 'border-[#0284C7] bg-sky-50'
-                      : isPriority
-                        ? 'border-amber-300 bg-amber-50/50 hover:border-[#D97706] hover:bg-amber-50'
-                        : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40'
+                      ? isDoneLast
+                        ? 'border-amber-400 bg-amber-50'
+                        : isPriority
+                          ? 'border-[#D97706] bg-amber-50'
+                          : 'border-[#0284C7] bg-sky-50'
+                      : isDoneLast
+                        ? 'border-amber-200 bg-amber-50/40 hover:border-amber-300'
+                        : isPriority
+                          ? 'border-amber-300 bg-amber-50/50 hover:border-[#D97706] hover:bg-amber-50'
+                          : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/40'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
@@ -313,6 +358,11 @@ export function GroupedTopicWorksheets({
                       <span className="inline-flex items-center gap-1 font-sans font-semibold text-slate-500">
                         <Lock className="h-3 w-3" />
                         <span>Locked</span>
+                      </span>
+                    ) : isDoneLast ? (
+                      <span className="inline-flex items-center gap-1 font-sans font-semibold text-amber-800">
+                        <Clock className="h-3 w-3" />
+                        <span>Done Last</span>
                       </span>
                     ) : isPriority ? (
                       <span className="font-sans font-bold text-[#B45309]">Priority #{priorityIdx + 1}</span>
@@ -340,6 +390,52 @@ export function GroupedTopicWorksheets({
           <p className="mx-auto max-w-md text-xs text-slate-600">
             Your teacher has locked these worksheets for your account right now. Check Practice Games or Revision Notes, or ask your teacher to unlock a topic.
           </p>
+        </div>
+      ) : isWorksheetCooldownBlocked && !checkedQuiz && !inProgressMatchCompletedInMount ? (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-8 text-center space-y-4">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+            <Clock className="h-6 w-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h3 className="text-base font-bold text-slate-900">Try Another Activity First!</h3>
+            <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-700">
+              You just completed the <strong>{activeStrand.shortTitle}</strong> worksheet. Complete another topic
+              worksheet or a practice game first before repeating this one!
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {otherEnabledStrands.slice(0, 3).map((s) => (
+              <button
+                key={`ws-cooldown-switch-${s.id}`}
+                type="button"
+                onClick={() => handleSelectStrandTab(s.id)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100/70 whitespace-nowrap shrink-0"
+              >
+                <span>Open {s.shortTitle}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            ))}
+            {onOpenPractice && (
+              <button
+                type="button"
+                onClick={onOpenPractice}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#D97706] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#B45309] whitespace-nowrap shrink-0"
+              >
+                <span>Go to Practice Games</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {onOpenNotesForStrand && !notesDisabled && (
+              <button
+                type="button"
+                onClick={() => onOpenNotesForStrand(activeStrand.id)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>Read Revision Notes</span>
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         /* Printable & Interactive Worksheet Sheet */
@@ -559,12 +655,13 @@ export function GroupedTopicWorksheets({
                 {matchedVocabTerms.length > 0 && (
                   <button
                     type="button"
+                    disabled={isWorksheetCooldownBlocked}
                     onClick={() => {
                       setSelectedMatchTerm(null);
                       setMatchedVocabTerms([]);
                       setMatchWrongPair(null);
                     }}
-                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>Reset Match</span>
@@ -815,8 +912,9 @@ export function GroupedTopicWorksheets({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
+              disabled={isWorksheetCooldownBlocked}
               onClick={handleResetWorksheet}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Clear Worksheet</span>
@@ -847,6 +945,7 @@ export function GroupedTopicWorksheets({
                     summary: `Checked ${activeStrand.shortTitle} Worksheet (${totalAutoCorrect}/${totalAutoGradable})`,
                     gradeLevel,
                     starsDelta: Math.min(100, firestoreDelta),
+                    completedActivityKey: currentWorksheetKey || undefined,
                   });
                 }
                 setCheckedQuiz(true);
@@ -857,6 +956,39 @@ export function GroupedTopicWorksheets({
               <span>Check Worksheet Answers</span>
             </button>
           </div>
+          {checkedQuiz && isWorksheetCooldownBlocked && (
+            <div className="w-full space-y-2 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3">
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-950">
+                <Clock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                <span>
+                  Complete another topic worksheet or practice game before repeating {activeStrand.shortTitle}.
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {otherEnabledStrands.slice(0, 3).map((s) => (
+                  <button
+                    key={`ws-done-switch-${s.id}`}
+                    type="button"
+                    onClick={() => handleSelectStrandTab(s.id)}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 py-1 text-xs font-semibold text-amber-950 hover:bg-amber-100/70 whitespace-nowrap shrink-0"
+                  >
+                    <span>Open {s.shortTitle}</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                ))}
+                {onOpenPractice && (
+                  <button
+                    type="button"
+                    onClick={onOpenPractice}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#D97706] px-3 py-1 text-xs font-semibold text-white hover:bg-[#B45309] whitespace-nowrap shrink-0"
+                  >
+                    <span>Practice Games</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </footer>
         </article>
       )}

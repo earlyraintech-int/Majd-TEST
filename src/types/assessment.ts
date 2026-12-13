@@ -179,6 +179,7 @@ export interface StudentCodeStats {
   flashcardsReviewed: number;
   lastActivityLabel: string;
   lastActivityAt: string;
+  lastCompletedActivityKey?: string;
   weakStrandIds?: StrandId[];
   disabledActivities?: PortalControlActivityId[];
   disabledWorksheetStrands?: StrandId[];

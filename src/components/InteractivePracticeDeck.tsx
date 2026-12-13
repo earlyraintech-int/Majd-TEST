@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Clock,
   Cpu,
   Delete,
   Eye,
@@ -56,6 +57,16 @@ import { StemLabView } from './StemLabView';
 
 type PracticeMode = 'flashcards' | 'match' | 'sorter' | 'challenge' | 'beatclock' | 'scramble' | 'stemlab';
 
+const MODE_LABELS: Record<PracticeMode, string> = {
+  flashcards: 'Flashcards',
+  match: 'Term Match',
+  sorter: 'Category Sorter',
+  challenge: 'Quick Challenge',
+  beatclock: 'Beat the Clock',
+  scramble: 'Word Scramble',
+  stemlab: 'STEM Lab',
+};
+
 interface InteractivePracticeDeckProps {
   gradeLevel: GradeLevel;
   gradeLabel: string;
@@ -67,6 +78,9 @@ interface InteractivePracticeDeckProps {
   weakStrandIds?: StrandId[];
   hideHeader?: boolean;
   disabledActivities?: PortalControlActivityId[];
+  lastCompletedActivityKey?: string;
+  canSwitchToOtherActivity?: boolean;
+  onOpenWorksheets?: () => void;
 }
 
 function shuffleArray<T>(items: T[]): T[] {
@@ -89,8 +103,10 @@ export function InteractivePracticeDeck({
   weakStrandIds = [],
   hideHeader = false,
   disabledActivities = [],
+  lastCompletedActivityKey,
+  canSwitchToOtherActivity = false,
+  onOpenWorksheets,
 }: InteractivePracticeDeckProps) {
-  const [mode, setMode] = useState<PracticeMode>('flashcards');
   const supportsStemLab = isStemLabSupportedGrade(gradeLevel);
 
   const disabledActivitySet = useMemo(() => new Set<PortalControlActivityId>(disabledActivities), [disabledActivities]);
@@ -100,6 +116,21 @@ export function InteractivePracticeDeck({
     return base.filter((m) => !disabledActivitySet.has(m));
   }, [supportsStemLab, disabledActivitySet]);
 
+  const activeCooldownKey = canSwitchToOtherActivity ? lastCompletedActivityKey : undefined;
+  const isModeCooldownBlocked = (m: PracticeMode) =>
+    Boolean(activeCooldownKey && activeCooldownKey === `practice:${m}`);
+
+  const [mode, setMode] = useState<PracticeMode>(() => {
+    const initialBlockedKey = canSwitchToOtherActivity ? lastCompletedActivityKey : undefined;
+    if (initialBlockedKey) {
+      const nonBlocked = unlockedModes.find((m) => `practice:${m}` !== initialBlockedKey);
+      if (nonBlocked) return nonBlocked;
+    }
+    return unlockedModes[0] ?? 'flashcards';
+  });
+
+  const prevGradeForModeRef = useRef<GradeLevel>(gradeLevel);
+
   const weakPriorityRank = useMemo(() => {
     const rankMap = new Map<StrandId, number>();
     weakStrandIds.forEach((id, idx) => rankMap.set(id, idx));
@@ -107,12 +138,19 @@ export function InteractivePracticeDeck({
   }, [weakStrandIds]);
 
   useEffect(() => {
-    if ((!supportsStemLab && mode === 'stemlab') || disabledActivitySet.has(mode)) {
-      if (unlockedModes.length > 0 && unlockedModes[0] !== mode) {
-        setMode(unlockedModes[0]);
+    const gradeChanged = prevGradeForModeRef.current !== gradeLevel;
+    prevGradeForModeRef.current = gradeLevel;
+
+    const teacherLockedCurrent = (!supportsStemLab && mode === 'stemlab') || disabledActivitySet.has(mode);
+    const cooldownOnGradeChange = gradeChanged && isModeCooldownBlocked(mode);
+
+    if (teacherLockedCurrent || cooldownOnGradeChange) {
+      const nextMode = unlockedModes.find((m) => !isModeCooldownBlocked(m)) ?? unlockedModes[0];
+      if (nextMode && nextMode !== mode) {
+        setMode(nextMode);
       }
     }
-  }, [supportsStemLab, mode, disabledActivitySet, unlockedModes]);
+  }, [gradeLevel, supportsStemLab, mode, disabledActivitySet, unlockedModes, activeCooldownKey]);
 
   // -------------------------------------------------------------------------
   // Filtered Vocabulary & Questions matching the active Strand/Weakness Filter
@@ -266,6 +304,7 @@ export function InteractivePracticeDeck({
         summary: `Reviewed ${gradeLabel} Flashcards (${activeVocabulary.length} terms)`,
         gradeLevel,
         starsDelta: 0,
+        completedActivityKey: 'practice:flashcards',
       });
     } else {
       playHappyDing();
@@ -352,6 +391,7 @@ export function InteractivePracticeDeck({
           summary: `Finished ${gradeLabel} Term Match (${matchRoundTerms.length} pairs)`,
           gradeLevel,
           starsDelta: Math.min(100, matchRoundTerms.length),
+          completedActivityKey: 'practice:match',
         });
       } else {
         playHappyDing();
@@ -430,6 +470,7 @@ export function InteractivePracticeDeck({
         summary: `Completed ${gradeLabel} Category Sorter (${sorterScore}/${sorterItems.length})`,
         gradeLevel,
         starsDelta: Math.min(100, sorterScore + 2),
+        completedActivityKey: 'practice:sorter',
       });
     }
   };
@@ -493,6 +534,7 @@ export function InteractivePracticeDeck({
         summary: `Completed ${gradeLabel} Quiz Challenge (${challengeCorrectCount}/${challengeSet.length})`,
         gradeLevel,
         starsDelta: Math.min(100, challengeCorrectCount + 2),
+        completedActivityKey: 'practice:challenge',
       });
     }
   };
@@ -572,6 +614,7 @@ export function InteractivePracticeDeck({
       summary: `Beat the Clock: ${clockScore} right in 60s (${gradeLabel})`,
       gradeLevel,
       starsDelta: Math.min(100, clockScore + bonus),
+      completedActivityKey: 'practice:beatclock',
     });
     setClockBestScore(nextBest);
     setClockIsNewBest(beatPrev);
@@ -758,6 +801,7 @@ export function InteractivePracticeDeck({
         summary: `Solved ${scrambleCorrectCount}/${scrambleRound.length} Word Scrambles (${gradeLabel})`,
         gradeLevel,
         starsDelta: Math.min(100, scrambleCorrectCount + 2),
+        completedActivityKey: 'practice:scramble',
       });
     } else {
       loadScrambleWord(scrambleRound[nextPos]);
@@ -798,6 +842,62 @@ export function InteractivePracticeDeck({
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  const otherModeOptions = unlockedModes
+    .filter((m) => !isModeCooldownBlocked(m))
+    .map((m) => ({ id: m, label: MODE_LABELS[m] }));
+
+  const renderCooldownSwitchButtons = (compact = false) => (
+    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+      {otherModeOptions.slice(0, compact ? 3 : 4).map((opt) => (
+        <button
+          key={`cooldown-switch-${opt.id}`}
+          type="button"
+          onClick={() => setMode(opt.id)}
+          className={`inline-flex ${compact ? 'min-h-[36px]' : 'min-h-[38px]'} items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100/70 whitespace-nowrap shrink-0`}
+        >
+          <span>Play {opt.label}</span>
+          <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+      ))}
+      {onOpenWorksheets && (
+        <button
+          type="button"
+          onClick={onOpenWorksheets}
+          className={`inline-flex ${compact ? 'min-h-[36px]' : 'min-h-[38px]'} items-center gap-1.5 rounded-lg bg-[#D97706] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#B45309] whitespace-nowrap shrink-0`}
+        >
+          <span>Go to Worksheets</span>
+          <ArrowRight className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+
+  const renderModeCooldownCard = (modeTitle: string) => (
+    <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-8 text-center space-y-4">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+        <Clock className="h-6 w-6" />
+      </div>
+      <div className="space-y-1.5">
+        <h3 className="text-base font-bold text-slate-900">Try Another Activity First!</h3>
+        <p className="mx-auto max-w-md text-xs leading-relaxed text-slate-700">
+          You just completed <strong>{modeTitle}</strong>. Complete any other practice game or worksheet first before
+          repeating this one!
+        </p>
+      </div>
+      {renderCooldownSwitchButtons(false)}
+    </div>
+  );
+
+  const renderCompletionCooldownNotice = (modeTitle: string) => (
+    <div className="mt-2 space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-center">
+      <div className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-amber-950">
+        <Clock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+        <span>Complete another activity before repeating {modeTitle}.</span>
+      </div>
+      {renderCooldownSwitchButtons(true)}
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       {/* Mode Switcher & Activity Header */}
@@ -824,114 +924,212 @@ export function InteractivePracticeDeck({
           <button
             type="button"
             disabled={disabledActivitySet.has('flashcards')}
-            title={disabledActivitySet.has('flashcards') ? 'Locked by teacher' : undefined}
+            title={
+              disabledActivitySet.has('flashcards')
+                ? 'Locked by teacher'
+                : isModeCooldownBlocked('flashcards')
+                  ? 'Completed last — complete another activity first before repeating'
+                  : undefined
+            }
             onClick={() => setMode('flashcards')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               disabledActivitySet.has('flashcards')
                 ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
                 : mode === 'flashcards'
                   ? 'border-[#0284C7] bg-[#0284C7] text-white'
-                  : 'border-sky-200 bg-sky-50 text-sky-900 hover:border-sky-400 hover:bg-sky-100'
+                  : isModeCooldownBlocked('flashcards')
+                    ? 'border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-300'
+                    : 'border-sky-200 bg-sky-50 text-sky-900 hover:border-sky-400 hover:bg-sky-100'
             }`}
           >
-            {disabledActivitySet.has('flashcards') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Layers className="h-4 w-4 shrink-0" />}
+            {disabledActivitySet.has('flashcards') ? (
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+            ) : isModeCooldownBlocked('flashcards') ? (
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Layers className="h-4 w-4 shrink-0" />
+            )}
             <span>Flashcards</span>
           </button>
           <button
             type="button"
             disabled={disabledActivitySet.has('match')}
-            title={disabledActivitySet.has('match') ? 'Locked by teacher' : undefined}
+            title={
+              disabledActivitySet.has('match')
+                ? 'Locked by teacher'
+                : isModeCooldownBlocked('match')
+                  ? 'Completed last — complete another activity first before repeating'
+                  : undefined
+            }
             onClick={() => setMode('match')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               disabledActivitySet.has('match')
                 ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
                 : mode === 'match'
                   ? 'border-[#059669] bg-[#059669] text-white'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:border-emerald-400 hover:bg-emerald-100'
+                  : isModeCooldownBlocked('match')
+                    ? 'border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-300'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-900 hover:border-emerald-400 hover:bg-emerald-100'
             }`}
           >
-            {disabledActivitySet.has('match') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Puzzle className="h-4 w-4 shrink-0" />}
+            {disabledActivitySet.has('match') ? (
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+            ) : isModeCooldownBlocked('match') ? (
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Puzzle className="h-4 w-4 shrink-0" />
+            )}
             <span>Term Match</span>
           </button>
           <button
             type="button"
             disabled={disabledActivitySet.has('sorter')}
-            title={disabledActivitySet.has('sorter') ? 'Locked by teacher' : undefined}
+            title={
+              disabledActivitySet.has('sorter')
+                ? 'Locked by teacher'
+                : isModeCooldownBlocked('sorter')
+                  ? 'Completed last — complete another activity first before repeating'
+                  : undefined
+            }
             onClick={() => setMode('sorter')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               disabledActivitySet.has('sorter')
                 ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
                 : mode === 'sorter'
                   ? 'border-[#D97706] bg-[#D97706] text-white'
-                  : 'border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400 hover:bg-amber-100'
+                  : isModeCooldownBlocked('sorter')
+                    ? 'border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-300'
+                    : 'border-amber-200 bg-amber-50 text-amber-900 hover:border-amber-400 hover:bg-amber-100'
             }`}
           >
-            {disabledActivitySet.has('sorter') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Sparkles className="h-4 w-4 shrink-0" />}
+            {disabledActivitySet.has('sorter') ? (
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+            ) : isModeCooldownBlocked('sorter') ? (
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Sparkles className="h-4 w-4 shrink-0" />
+            )}
             <span>Category Sorter</span>
           </button>
           <button
             type="button"
             disabled={disabledActivitySet.has('challenge')}
-            title={disabledActivitySet.has('challenge') ? 'Locked by teacher' : undefined}
+            title={
+              disabledActivitySet.has('challenge')
+                ? 'Locked by teacher'
+                : isModeCooldownBlocked('challenge')
+                  ? 'Completed last — complete another activity first before repeating'
+                  : undefined
+            }
             onClick={() => setMode('challenge')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               disabledActivitySet.has('challenge')
                 ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
                 : mode === 'challenge'
                   ? 'border-[#E11D48] bg-[#E11D48] text-white'
-                  : 'border-rose-200 bg-rose-50 text-rose-900 hover:border-rose-400 hover:bg-rose-100'
+                  : isModeCooldownBlocked('challenge')
+                    ? 'border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-300'
+                    : 'border-rose-200 bg-rose-50 text-rose-900 hover:border-rose-400 hover:bg-rose-100'
             }`}
           >
-            {disabledActivitySet.has('challenge') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Flame className="h-4 w-4 shrink-0" />}
+            {disabledActivitySet.has('challenge') ? (
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+            ) : isModeCooldownBlocked('challenge') ? (
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Flame className="h-4 w-4 shrink-0" />
+            )}
             <span>Quick Challenge</span>
           </button>
           <button
             type="button"
             disabled={disabledActivitySet.has('beatclock')}
-            title={disabledActivitySet.has('beatclock') ? 'Locked by teacher' : undefined}
+            title={
+              disabledActivitySet.has('beatclock')
+                ? 'Locked by teacher'
+                : isModeCooldownBlocked('beatclock')
+                  ? 'Completed last — complete another activity first before repeating'
+                  : undefined
+            }
             onClick={() => setMode('beatclock')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               disabledActivitySet.has('beatclock')
                 ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
                 : mode === 'beatclock'
                   ? 'border-[#4F46E5] bg-[#4F46E5] text-white'
-                  : 'border-indigo-200 bg-indigo-50 text-indigo-900 hover:border-indigo-400 hover:bg-indigo-100'
+                  : isModeCooldownBlocked('beatclock')
+                    ? 'border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-300'
+                    : 'border-indigo-200 bg-indigo-50 text-indigo-900 hover:border-indigo-400 hover:bg-indigo-100'
             }`}
           >
-            {disabledActivitySet.has('beatclock') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Timer className="h-4 w-4 shrink-0" />}
+            {disabledActivitySet.has('beatclock') ? (
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+            ) : isModeCooldownBlocked('beatclock') ? (
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Timer className="h-4 w-4 shrink-0" />
+            )}
             <span>Beat the Clock</span>
           </button>
           <button
             type="button"
             disabled={disabledActivitySet.has('scramble')}
-            title={disabledActivitySet.has('scramble') ? 'Locked by teacher' : undefined}
+            title={
+              disabledActivitySet.has('scramble')
+                ? 'Locked by teacher'
+                : isModeCooldownBlocked('scramble')
+                  ? 'Completed last — complete another activity first before repeating'
+                  : undefined
+            }
             onClick={() => setMode('scramble')}
             className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               disabledActivitySet.has('scramble')
                 ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
                 : mode === 'scramble'
                   ? 'border-[#0D9488] bg-[#0D9488] text-white'
-                  : 'border-teal-200 bg-teal-50 text-teal-900 hover:border-teal-400 hover:bg-teal-100'
+                  : isModeCooldownBlocked('scramble')
+                    ? 'border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-300'
+                    : 'border-teal-200 bg-teal-50 text-teal-900 hover:border-teal-400 hover:bg-teal-100'
             }`}
           >
-            {disabledActivitySet.has('scramble') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Wand2 className="h-4 w-4 shrink-0" />}
+            {disabledActivitySet.has('scramble') ? (
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+            ) : isModeCooldownBlocked('scramble') ? (
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Wand2 className="h-4 w-4 shrink-0" />
+            )}
             <span>Word Scramble</span>
           </button>
           {supportsStemLab && (
             <button
               type="button"
               disabled={disabledActivitySet.has('stemlab')}
-              title={disabledActivitySet.has('stemlab') ? 'Locked by teacher' : undefined}
+              title={
+                disabledActivitySet.has('stemlab')
+                  ? 'Locked by teacher'
+                  : isModeCooldownBlocked('stemlab')
+                    ? 'Completed last — complete another activity first before repeating'
+                    : undefined
+              }
               onClick={() => setMode('stemlab')}
               className={`inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 disabledActivitySet.has('stemlab')
                   ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-75'
                   : mode === 'stemlab'
                     ? 'border-[#0E7490] bg-[#0E7490] text-white'
-                    : 'border-cyan-200 bg-cyan-50 text-cyan-900 hover:border-cyan-400 hover:bg-cyan-100'
+                    : isModeCooldownBlocked('stemlab')
+                      ? 'border-amber-200 bg-amber-50/70 text-amber-900 hover:border-amber-300'
+                      : 'border-cyan-200 bg-cyan-50 text-cyan-900 hover:border-cyan-400 hover:bg-cyan-100'
               }`}
             >
-              {disabledActivitySet.has('stemlab') ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Cpu className="h-4 w-4 shrink-0" />}
+              {disabledActivitySet.has('stemlab') ? (
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+              ) : isModeCooldownBlocked('stemlab') ? (
+                <Clock className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Cpu className="h-4 w-4 shrink-0" />
+              )}
               <span>STEM Lab</span>
             </button>
           )}
@@ -954,6 +1152,9 @@ export function InteractivePracticeDeck({
           {/* MODE 1: PICTORIAL FLIP-CARD VOCABULARY STUDIO                     */}
           {/* ================================================================= */}
           {mode === 'flashcards' && activeVocabulary.length > 0 && (
+            isModeCooldownBlocked('flashcards') && cardQueue.length > 0 ? (
+              renderModeCooldownCard('Flashcards')
+            ) : (
         <div className="rounded-xl border border-sky-200 bg-white p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
             <div className="text-xs font-medium text-slate-600">
@@ -1030,8 +1231,9 @@ export function InteractivePracticeDeck({
               </button>
               <button
                 type="button"
+                disabled={isModeCooldownBlocked('flashcards')}
                 onClick={handleResetDeck}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Reset</span>
@@ -1245,14 +1447,18 @@ export function InteractivePracticeDeck({
                   Practice mode complete — flashcards help you revise without awarding stars.
                 </p>
                 <div>
-                  <button
-                    type="button"
-                    onClick={handleResetDeck}
-                    className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0284C7] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0369A1]"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    <span>Play Full Deck Again</span>
-                  </button>
+                  {isModeCooldownBlocked('flashcards') ? (
+                    renderCompletionCooldownNotice('Flashcards')
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleResetDeck}
+                      className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0284C7] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0369A1]"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      <span>Play Full Deck Again</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )
@@ -1343,12 +1549,16 @@ export function InteractivePracticeDeck({
             </div>
           )}
         </div>
-      )}
+            )
+          )}
 
       {/* ================================================================= */}
       {/* MODE 2: TERM MATCH PAIRS CHALLENGE                                */}
       {/* ================================================================= */}
       {mode === 'match' && (
+        isModeCooldownBlocked('match') && !(matchedPairs.length === matchRoundTerms.length && matchRoundTerms.length > 0) ? (
+          renderModeCooldownCard('Term Match')
+        ) : (
         <div className="rounded-xl border border-emerald-200 bg-white p-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-100 pb-4">
             <div>
@@ -1369,8 +1579,9 @@ export function InteractivePracticeDeck({
               </span>
               <button
                 type="button"
+                disabled={isModeCooldownBlocked('match')}
                 onClick={() => startNewMatchRound(activeVocabulary)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 <Shuffle className="h-3.5 w-3.5" />
                 <span>New Round</span>
@@ -1392,14 +1603,18 @@ export function InteractivePracticeDeck({
                 <span>+{matchRoundTerms.length} Stars Earned!</span>
               </p>
               <div>
-                <button
-                  type="button"
-                  onClick={() => startNewMatchRound(activeVocabulary)}
-                  className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#059669] px-5 py-2 text-sm font-semibold text-white hover:bg-[#047857]"
-                >
-                  <Shuffle className="h-4 w-4" />
-                  <span>Play Next Set</span>
-                </button>
+                {isModeCooldownBlocked('match') ? (
+                  renderCompletionCooldownNotice('Term Match')
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => startNewMatchRound(activeVocabulary)}
+                    className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#059669] px-5 py-2 text-sm font-semibold text-white hover:bg-[#047857]"
+                  >
+                    <Shuffle className="h-4 w-4" />
+                    <span>Play Next Set</span>
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -1484,12 +1699,16 @@ export function InteractivePracticeDeck({
             </div>
           )}
         </div>
+        )
       )}
 
       {/* ================================================================= */}
       {/* MODE 3: CATEGORY SORTER MINI-GAME                                 */}
       {/* ================================================================= */}
       {mode === 'sorter' && (
+        isModeCooldownBlocked('sorter') && !sorterCompleted ? (
+          renderModeCooldownCard('Category Sorter')
+        ) : (
         <div className="rounded-xl border border-amber-200 bg-white p-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-100 pb-4">
             <div>
@@ -1501,8 +1720,9 @@ export function InteractivePracticeDeck({
                 <button
                   key={set.id}
                   type="button"
+                  disabled={isModeCooldownBlocked('sorter')}
                   onClick={() => handleSelectSorterSet(idx)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0 ${
                     sorterIdx === idx
                       ? 'bg-[#D97706] text-white'
                       : 'border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
@@ -1527,14 +1747,18 @@ export function InteractivePracticeDeck({
                 <span>+2 Bonus Stars Earned! Try Activity {sorterIdx === 0 ? 2 : 1} next.</span>
               </p>
               <div>
-                <button
-                  type="button"
-                  onClick={() => handleSelectSorterSet(sorterIdx)}
-                  className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#D97706] px-5 py-2 text-sm font-semibold text-white hover:bg-[#B45309]"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  <span>Play Again</span>
-                </button>
+                {isModeCooldownBlocked('sorter') ? (
+                  renderCompletionCooldownNotice('Category Sorter')
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSorterSet(sorterIdx)}
+                    className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#D97706] px-5 py-2 text-sm font-semibold text-white hover:bg-[#B45309]"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>Play Again</span>
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -1627,12 +1851,16 @@ export function InteractivePracticeDeck({
             </div>
           )}
         </div>
+        )
       )}
 
       {/* ================================================================= */}
       {/* MODE 4: RAPID-FIRE QUICK PRACTICE CHALLENGE                       */}
       {/* ================================================================= */}
       {mode === 'challenge' && (
+        isModeCooldownBlocked('challenge') && !challengeFinished ? (
+          renderModeCooldownCard('Quick Challenge')
+        ) : (
         <div className="rounded-xl border border-rose-200 bg-white p-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rose-100 pb-4">
             <div>
@@ -1650,8 +1878,9 @@ export function InteractivePracticeDeck({
               </span>
               <button
                 type="button"
+                disabled={isModeCooldownBlocked('challenge')}
                 onClick={() => startNewChallengeRound(activeQuestions)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-900 hover:bg-rose-100 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-900 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 <Shuffle className="h-3.5 w-3.5" />
                 <span>New Set</span>
@@ -1680,14 +1909,18 @@ export function InteractivePracticeDeck({
                 <span>+2 Bonus Stars earned! Best streak: {challengeBestStreak} in a row.</span>
               </p>
               <div>
-                <button
-                  type="button"
-                  onClick={() => startNewChallengeRound(activeQuestions)}
-                  className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#E11D48] px-5 py-2 text-sm font-semibold text-white hover:bg-[#BE123C]"
-                >
-                  <Shuffle className="h-4 w-4" />
-                  <span>Play Fresh 8-Question Round</span>
-                </button>
+                {isModeCooldownBlocked('challenge') ? (
+                  renderCompletionCooldownNotice('Quick Challenge')
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => startNewChallengeRound(activeQuestions)}
+                    className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#E11D48] px-5 py-2 text-sm font-semibold text-white hover:bg-[#BE123C]"
+                  >
+                    <Shuffle className="h-4 w-4" />
+                    <span>Play Fresh 8-Question Round</span>
+                  </button>
+                )}
               </div>
             </div>
           ) : activeChallengeQ ? (
@@ -1809,12 +2042,16 @@ export function InteractivePracticeDeck({
             </div>
           ) : null}
         </div>
+        )
       )}
 
       {/* ================================================================= */}
       {/* MODE 5: TIMED "BEAT THE CLOCK" 60-SECOND BONUS ROUND              */}
       {/* ================================================================= */}
       {mode === 'beatclock' && (
+        isModeCooldownBlocked('beatclock') && clockPhase !== 'finished' ? (
+          renderModeCooldownCard('Beat the Clock')
+        ) : (
         <div className="rounded-xl border border-indigo-200 bg-white p-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-100 pb-4">
             <div>
@@ -1918,14 +2155,18 @@ export function InteractivePracticeDeck({
                 </p>
               )}
               <div>
-                <button
-                  type="button"
-                  onClick={startBeatClockRound}
-                  className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#4F46E5] px-5 py-2 text-sm font-semibold text-white hover:bg-[#4338CA]"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>Play Another 60s Round</span>
-                </button>
+                {isModeCooldownBlocked('beatclock') ? (
+                  renderCompletionCooldownNotice('Beat the Clock')
+                ) : (
+                  <button
+                    type="button"
+                    onClick={startBeatClockRound}
+                    className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#4F46E5] px-5 py-2 text-sm font-semibold text-white hover:bg-[#4338CA]"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Play Another 60s Round</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -2005,12 +2246,16 @@ export function InteractivePracticeDeck({
             </div>
           )}
         </div>
+        )
       )}
 
       {/* ================================================================= */}
       {/* MODE 6: WORD SCRAMBLE (UNSCRAMBLE ICT & STEM VOCABULARY)          */}
       {/* ================================================================= */}
       {mode === 'scramble' && (
+        isModeCooldownBlocked('scramble') && !scrambleFinished ? (
+          renderModeCooldownCard('Word Scramble')
+        ) : (
         <div className="rounded-xl border border-teal-200 bg-white p-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-100 pb-4">
             <div>
@@ -2025,8 +2270,9 @@ export function InteractivePracticeDeck({
               </span>
               <button
                 type="button"
+                disabled={isModeCooldownBlocked('scramble')}
                 onClick={() => startNewScrambleRound(scramblePool)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0"
               >
                 <Shuffle className="h-3.5 w-3.5" />
                 <span>New Words</span>
@@ -2051,14 +2297,18 @@ export function InteractivePracticeDeck({
                 <span>+2 Bonus Stars earned!</span>
               </p>
               <div>
-                <button
-                  type="button"
-                  onClick={() => startNewScrambleRound(scramblePool)}
-                  className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0D9488] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0F766E]"
-                >
-                  <Shuffle className="h-4 w-4" />
-                  <span>Play Fresh 6-Word Round</span>
-                </button>
+                {isModeCooldownBlocked('scramble') ? (
+                  renderCompletionCooldownNotice('Word Scramble')
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => startNewScrambleRound(scramblePool)}
+                    className="mt-2 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#0D9488] px-5 py-2 text-sm font-semibold text-white hover:bg-[#0F766E]"
+                  >
+                    <Shuffle className="h-4 w-4" />
+                    <span>Play Fresh 6-Word Round</span>
+                  </button>
+                )}
               </div>
             </div>
           ) : activeScrambleItem ? (
@@ -2210,13 +2460,21 @@ export function InteractivePracticeDeck({
             </div>
           )}
         </div>
+        )
       )}
 
       {/* ================================================================= */}
       {/* MODE 7: HANDS-ON STEM LAB (GRADES 3–6)                            */}
       {/* ================================================================= */}
       {mode === 'stemlab' && supportsStemLab && (
-        <StemLabView gradeLevel={gradeLevel} gradeLabel={gradeLabel} />
+        <StemLabView
+          gradeLevel={gradeLevel}
+          gradeLabel={gradeLabel}
+          cooldownBlocked={isModeCooldownBlocked('stemlab')}
+          otherModeOptions={otherModeOptions}
+          onSwitchPracticeMode={(id) => setMode(id as PracticeMode)}
+          onOpenWorksheets={onOpenWorksheets}
+        />
       )}
         </>
       )}

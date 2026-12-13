@@ -290,6 +290,12 @@
           "maxLength": 40,
           "description": "ISO timestamp of the latest tracked activity."
         },
+        "lastCompletedActivityKey": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "Identifier of the most recently completed activity to prevent repeating the same activity consecutively."
+        },
         "weakStrandIds": {
           "type": "array",
           "description": "Ordered Pre-Test / latest weak strand IDs (max 6 items, weakest first) for automatic Weak-Topic Focus at home."

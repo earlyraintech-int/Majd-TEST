@@ -63,6 +63,19 @@ export interface LinkedStudentSession {
   postDurationSeconds?: number;
   postCompletedAt?: string;
   postBonusAwarded?: boolean;
+  lastCompletedActivityKey?: string;
+}
+
+export function sanitizeCompletedActivityKey(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().slice(0, 64);
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function getLastCompletedActivityKey(): string | undefined {
+  const session = getLinkedStudentCode();
+  if (!session || session.isTeacherPreview) return undefined;
+  return sanitizeCompletedActivityKey(session.lastCompletedActivityKey);
 }
 
 export function isPostRevisionPassed(session: LinkedStudentSession | null | undefined): boolean {
@@ -309,6 +322,7 @@ export function getLinkedStudentCode(): LinkedStudentSession | null {
           : undefined,
       postCompletedAt: typeof parsed.postCompletedAt === 'string' ? parsed.postCompletedAt : undefined,
       postBonusAwarded: parsed.postBonusAwarded === true,
+      lastCompletedActivityKey: sanitizeCompletedActivityKey(parsed.lastCompletedActivityKey),
     };
   } catch {
     return null;
@@ -342,6 +356,7 @@ export async function recordStudentPortalActivity(params: {
   summary: string;
   gradeLevel: GradeLevel;
   starsDelta?: number;
+  completedActivityKey?: string;
 }): Promise<void> {
   const session = getLinkedStudentCode();
   if (!session || session.isTeacherPreview) return;
@@ -350,12 +365,24 @@ export async function recordStudentPortalActivity(params: {
   const trimmedSummary = params.summary.trim().slice(0, 120);
   const safeSummary = trimmedSummary.length >= 2 ? trimmedSummary : 'Completed portal activity';
   const nowIso = new Date().toISOString().slice(0, 40);
+  const cleanActivityKey = sanitizeCompletedActivityKey(params.completedActivityKey);
+
+  if (cleanActivityKey && session.lastCompletedActivityKey !== cleanActivityKey) {
+    saveLinkedStudentSession({
+      ...session,
+      lastCompletedActivityKey: cleanActivityKey,
+    });
+  }
 
   const counterPatch: Record<string, unknown> = {
     lastActivityLabel: safeSummary,
     lastActivityAt: nowIso,
     updatedAt: serverTimestamp(),
   };
+
+  if (cleanActivityKey) {
+    counterPatch.lastCompletedActivityKey = cleanActivityKey;
+  }
 
   if (safeStars > 0) {
     counterPatch.starsEarned = increment(safeStars);
@@ -442,6 +469,7 @@ export async function verifyAndLinkStudentCode(rawCode: string): Promise<LinkedS
           : undefined,
       postCompletedAt: typeof data.postCompletedAt === 'string' ? data.postCompletedAt : undefined,
       postBonusAwarded: data.postBonusAwarded === true,
+      lastCompletedActivityKey: sanitizeCompletedActivityKey(data.lastCompletedActivityKey),
     };
 
     saveLinkedStudentSession(session);
@@ -621,6 +649,7 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
           const freshPostCompletedAt =
             typeof d.postCompletedAt === 'string' && d.postCompletedAt.length >= 10 ? d.postCompletedAt : undefined;
           const freshPostBonusAwarded = d.postBonusAwarded === true;
+          const freshLastCompletedActivityKey = sanitizeCompletedActivityKey(d.lastCompletedActivityKey);
 
           if (
             !haveSameStrandIds(linked.weakStrandIds, freshWeakStrandIds) ||
@@ -632,7 +661,8 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
             linked.postPercentage !== freshPostPercentage ||
             linked.postScore !== freshPostScore ||
             linked.postCompletedAt !== freshPostCompletedAt ||
-            linked.postBonusAwarded !== freshPostBonusAwarded
+            linked.postBonusAwarded !== freshPostBonusAwarded ||
+            linked.lastCompletedActivityKey !== freshLastCompletedActivityKey
           ) {
             saveLinkedStudentSession({
               ...linked,
@@ -648,6 +678,7 @@ export async function fetchPortalSpotlight(): Promise<PortalSpotlightData> {
               postDurationSeconds: freshPostDurationSeconds,
               postCompletedAt: freshPostCompletedAt,
               postBonusAwarded: freshPostBonusAwarded,
+              lastCompletedActivityKey: freshLastCompletedActivityKey,
             });
           }
 
@@ -732,6 +763,7 @@ export async function refreshLinkedStudentSession(): Promise<void> {
     const freshPostCompletedAt =
       typeof d.postCompletedAt === 'string' && d.postCompletedAt.length >= 10 ? d.postCompletedAt : undefined;
     const freshPostBonusAwarded = d.postBonusAwarded === true;
+    const freshLastCompletedActivityKey = sanitizeCompletedActivityKey(d.lastCompletedActivityKey);
 
     if (
       !haveSameStrandIds(linked.weakStrandIds, freshWeakStrandIds) ||
@@ -743,7 +775,8 @@ export async function refreshLinkedStudentSession(): Promise<void> {
       linked.postPercentage !== freshPostPercentage ||
       linked.postScore !== freshPostScore ||
       linked.postCompletedAt !== freshPostCompletedAt ||
-      linked.postBonusAwarded !== freshPostBonusAwarded
+      linked.postBonusAwarded !== freshPostBonusAwarded ||
+      linked.lastCompletedActivityKey !== freshLastCompletedActivityKey
     ) {
       saveLinkedStudentSession({
         ...linked,
@@ -759,6 +792,7 @@ export async function refreshLinkedStudentSession(): Promise<void> {
         postDurationSeconds: freshPostDurationSeconds,
         postCompletedAt: freshPostCompletedAt,
         postBonusAwarded: freshPostBonusAwarded,
+        lastCompletedActivityKey: freshLastCompletedActivityKey,
       });
     }
   } catch {
