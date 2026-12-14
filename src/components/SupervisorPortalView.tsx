@@ -1,6 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Eye, KeyRound, LogOut, RefreshCw } from 'lucide-react';
-import { useSpeech } from '../context/SpeechContext';
 import { getGradeConfig } from '../data/grades';
 import { normalizeStudentCode } from '../services/studentCodeService';
 import {
@@ -13,7 +12,6 @@ import { GradeLevel, StrandId, StudentRecord } from '../types/assessment';
 import { getStudentGradeLevel } from '../utils/analytics';
 import { ClassOverviewView } from './ClassOverviewView';
 import { RevisionGuideView } from './RevisionGuideView';
-import { BrowserVoiceBar } from './SpeakButton';
 import { StudentUsageAnalyticsView } from './StudentUsageAnalyticsView';
 import { WeaknessAnalyticsView } from './WeaknessAnalyticsView';
 
@@ -37,7 +35,6 @@ function formatSyncTimestamp(iso?: string): string {
 }
 
 export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalViewProps) {
-  const { stop: stopSpeech } = useSpeech();
 
   const [session, setSession] = useState<SupervisorSession | null>(null);
   const [students, setStudents] = useState<StudentRecord[]>([]);
@@ -99,10 +96,6 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
       active = false;
     };
   }, [loadWithCode]);
-
-  useEffect(() => {
-    stopSpeech();
-  }, [activeTab, activeGrade, session, stopSpeech]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -358,8 +351,6 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
       </header>
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 print:max-w-none print:p-0">
-        <BrowserVoiceBar />
-
         {activeTab === 'usage' && (
           <StudentUsageAnalyticsView students={students} supervisorMode />
         )}
