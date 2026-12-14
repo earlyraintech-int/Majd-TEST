@@ -9,6 +9,7 @@ import { BrowserVoiceBar } from './components/SpeakButton';
 import { StudentInviteNotesView } from './components/StudentInviteNotesView';
 import { StudentStarsView } from './components/StudentStarsView';
 import { StudentUsageAnalyticsView } from './components/StudentUsageAnalyticsView';
+import { SupervisorPortalView } from './components/SupervisorPortalView';
 import { WeaknessAnalyticsView } from './components/WeaknessAnalyticsView';
 import { SpeechProvider, useSpeech } from './context/SpeechContext';
 import { getGradeConfig } from './data/grades';
@@ -43,12 +44,19 @@ import {
   subscribeActiveStudentCode,
 } from './services/studentCodeService';
 import {
+  createOrUpdateSupervisorCode,
+  subscribeSupervisorPortalCode,
+  syncSupervisorGradeSnapshots,
+  toggleSupervisorCodeActive,
+} from './services/supervisorService';
+import {
   AssessmentAttempt,
   AssessmentPhase,
   GradeLevel,
   PortalControlActivityId,
   StrandId,
   StudentRecord,
+  SupervisorCodeRecord,
   TeacherPortalCodeRecord,
 } from './types/assessment';
 import { getStudentGradeLevel } from './utils/analytics';
@@ -62,9 +70,22 @@ function isTeacherRouteFromLocation(): boolean {
   return path === '/teacher' || path.startsWith('/teacher/') || hash === '#/teacher' || hash.startsWith('#/teacher/');
 }
 
+function isSupervisorRouteFromLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  return (
+    path === '/supervisor' ||
+    path.startsWith('/supervisor/') ||
+    hash === '#/supervisor' ||
+    hash.startsWith('#/supervisor/')
+  );
+}
+
 function AppShell() {
   const { stop: stopSpeech } = useSpeech();
   const [isTeacherRoute, setIsTeacherRoute] = useState<boolean>(isTeacherRouteFromLocation);
+  const [isSupervisorRoute, setIsSupervisorRoute] = useState<boolean>(isSupervisorRouteFromLocation);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -75,6 +96,7 @@ function AppShell() {
   const [firestoreError, setFirestoreError] = useState<Error | null>(null);
   const [seedingSample, setSeedingSample] = useState(false);
   const [teacherPortalCode, setTeacherPortalCode] = useState<TeacherPortalCodeRecord | null>(null);
+  const [supervisorPortalCode, setSupervisorPortalCode] = useState<SupervisorCodeRecord | null>(null);
 
   const [activeGrade, setActiveGrade] = useState<GradeLevel>('grade1');
   const [activeStudentId, setActiveStudentId] = useState<string>('');
@@ -111,6 +133,7 @@ function AppShell() {
         setChecklistByStudent({});
         setActiveStudentId('');
         setTeacherPortalCode(null);
+        setSupervisorPortalCode(null);
         setIsKioskMode(false);
         setTeacherPin('');
         setAuthError('Access denied. Only the authorized administrator account may sign in.');
@@ -128,6 +151,7 @@ function AppShell() {
         setChecklistByStudent({});
         setActiveStudentId('');
         setTeacherPortalCode(null);
+        setSupervisorPortalCode(null);
         setIsKioskMode(false);
         setTeacherPin('');
       }
@@ -170,7 +194,38 @@ function AppShell() {
   }, [authReady, user, adminMode]);
 
   useEffect(() => {
-    const syncRoute = () => setIsTeacherRoute(isTeacherRouteFromLocation());
+    if (!authReady || !user || !adminMode) return;
+    return subscribeSupervisorPortalCode(user.uid, (record) => {
+      setSupervisorPortalCode(record);
+    });
+  }, [authReady, user, adminMode]);
+
+  useEffect(() => {
+    if (!authReady || !user || !adminMode || !supervisorPortalCode?.active || loadingData) return;
+    void syncSupervisorGradeSnapshots({
+      uid: user.uid,
+      code: supervisorPortalCode.code,
+      students,
+      checklistByStudent,
+    }).catch(() => {
+      // Non-fatal background sync
+    });
+  }, [
+    authReady,
+    user,
+    adminMode,
+    supervisorPortalCode?.code,
+    supervisorPortalCode?.active,
+    loadingData,
+    students,
+    checklistByStudent,
+  ]);
+
+  useEffect(() => {
+    const syncRoute = () => {
+      setIsTeacherRoute(isTeacherRouteFromLocation());
+      setIsSupervisorRoute(isSupervisorRouteFromLocation());
+    };
     window.addEventListener('popstate', syncRoute);
     window.addEventListener('hashchange', syncRoute);
     return () => {
@@ -181,11 +236,11 @@ function AppShell() {
 
   useEffect(() => {
     stopSpeech();
-  }, [activeRoute, activeGrade, parentSelectedGrade, parentPage, isTeacherRoute, isKioskMode, user, stopSpeech]);
+  }, [activeRoute, activeGrade, parentSelectedGrade, parentPage, isTeacherRoute, isSupervisorRoute, isKioskMode, user, stopSpeech]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-  }, [parentSelectedGrade, parentPage, activeRoute, isTeacherRoute]);
+  }, [parentSelectedGrade, parentPage, activeRoute, isTeacherRoute, isSupervisorRoute]);
 
   useEffect(() => {
     if (activeRoute !== 'analytics') {
@@ -218,8 +273,17 @@ function AppShell() {
     if (typeof window !== 'undefined') {
       window.history.pushState({}, '', '/');
       setIsTeacherRoute(false);
+      setIsSupervisorRoute(false);
     }
     setParentSelectedGrade(null);
+  };
+
+  const navigateToSupervisorPortal = () => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', '/supervisor');
+      setIsTeacherRoute(false);
+      setIsSupervisorRoute(true);
+    }
   };
 
   const activeGradeConfig = getGradeConfig(activeGrade);
@@ -403,6 +467,46 @@ function AppShell() {
     await toggleTeacherPortalCodeActive(teacherPortalCode.code, active);
   };
 
+  const handleSaveSupervisorCode = async (requestedCode?: string): Promise<void> => {
+    if (!user || !adminMode) {
+      throw new Error('Only the authorized administrator account may configure supervisor access codes.');
+    }
+    const existingForbiddenCodes = new Set(
+      students.map((s) => s.studentCode).filter((c): c is string => Boolean(c)),
+    );
+    if (teacherPortalCode?.code) {
+      existingForbiddenCodes.add(teacherPortalCode.code);
+    }
+    const saved = await createOrUpdateSupervisorCode({
+      uid: user.uid,
+      supervisorName: 'School Supervisor',
+      requestedCode,
+      currentCode: supervisorPortalCode?.code,
+      existingForbiddenCodes,
+      students,
+      checklistByStudent,
+    });
+    setSupervisorPortalCode(saved);
+  };
+
+  const handleToggleSupervisorCodeActive = async (active: boolean): Promise<void> => {
+    if (!user || !adminMode || !supervisorPortalCode) return;
+    await toggleSupervisorCodeActive(supervisorPortalCode.code, active);
+  };
+
+  const handleSyncSupervisorSnapshots = async (): Promise<void> => {
+    if (!user || !adminMode || !supervisorPortalCode) {
+      throw new Error('Please generate a supervisor access code first.');
+    }
+    await syncSupervisorGradeSnapshots({
+      uid: user.uid,
+      code: supervisorPortalCode.code,
+      students,
+      checklistByStudent,
+      force: true,
+    });
+  };
+
   const handleSeedSampleCohort = async () => {
     if (!user || !adminMode || seedingSample) return;
     setSeedingSample(true);
@@ -454,6 +558,10 @@ function AppShell() {
       !linkedPortalSession.isTeacherPreview &&
       !isPostRevisionPassed(linkedPortalSession),
   );
+
+  if (isSupervisorRoute && !isKioskMode) {
+    return <SupervisorPortalView onNavigateParentHome={navigateToParentHome} />;
+  }
 
   if (!authReady) {
     return (
@@ -612,8 +720,17 @@ function AppShell() {
           <BrowserVoiceBar className="mt-6" />
         </main>
 
-        <footer className="no-print border-t border-slate-200 bg-white px-4 py-4 text-center text-xs text-slate-500">
-          Majd International School · ICT &amp; STEM Parent Revision Portal
+        <footer className="no-print border-t border-slate-200 bg-white px-4 py-4 text-xs text-slate-500">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 sm:px-2">
+            <span>Majd International School · ICT &amp; STEM Parent Revision Portal</span>
+            <button
+              type="button"
+              onClick={navigateToSupervisorPortal}
+              className="font-semibold text-slate-600 hover:text-[#1E3A6D]"
+            >
+              Supervisor Portal
+            </button>
+          </div>
         </footer>
       </div>
     );
@@ -1008,6 +1125,11 @@ function AppShell() {
                 onSaveTeacherCode={handleSaveTeacherPortalCode}
                 onToggleTeacherCodeActive={handleToggleTeacherPortalCodeActive}
                 onOpenLearnerPortal={navigateToParentHome}
+                supervisorCodeRecord={supervisorPortalCode}
+                onSaveSupervisorCode={handleSaveSupervisorCode}
+                onToggleSupervisorCodeActive={handleToggleSupervisorCodeActive}
+                onSyncSupervisorSnapshots={handleSyncSupervisorSnapshots}
+                onOpenSupervisorPortal={navigateToSupervisorPortal}
               />
             )}
 

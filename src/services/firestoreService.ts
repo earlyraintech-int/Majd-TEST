@@ -94,7 +94,7 @@ function assertAdminSession(): void {
   }
 }
 
-function sanitizeSection(section: string, gradeLevel: GradeLevel): string {
+export function sanitizeSection(section: string, gradeLevel: GradeLevel): string {
   if ((ALLOWED_SECTIONS as readonly string[]).includes(section)) return section;
   if (gradeLevel === 'grade6') return 'Grade 6A';
   if (gradeLevel === 'grade5') return 'Grade 5A';
@@ -104,12 +104,12 @@ function sanitizeSection(section: string, gradeLevel: GradeLevel): string {
   return 'Grade 3A';
 }
 
-function sanitizeName(name: string): string {
+export function sanitizeName(name: string): string {
   const trimmed = name.trim().slice(0, 80);
   return trimmed.length >= 2 ? trimmed : 'Majd Student';
 }
 
-function sanitizeGradeLevel(gradeLevel: unknown, section?: string): GradeLevel {
+export function sanitizeGradeLevel(gradeLevel: unknown, section?: string): GradeLevel {
   if (
     gradeLevel === 'grade1' ||
     gradeLevel === 'grade2' ||
@@ -123,7 +123,7 @@ function sanitizeGradeLevel(gradeLevel: unknown, section?: string): GradeLevel {
   return inferGradeFromSection(section);
 }
 
-function sanitizeAnswersMap(raw: unknown): Record<string, number> | undefined {
+export function sanitizeAnswersMap(raw: unknown): Record<string, number> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const entries = Object.entries(raw as Record<string, unknown>);
   if (entries.length !== 18) return undefined;
@@ -425,7 +425,7 @@ async function syncAllPortalSpotlightFromFirestore(): Promise<void> {
   }
 }
 
-function buildAnswersMap(attempt: AssessmentAttempt, gradeLevel: GradeLevel): Record<string, number> {
+export function buildAnswersMap(attempt: AssessmentAttempt, gradeLevel: GradeLevel): Record<string, number> {
   const map: Record<string, number> = {};
   const phaseQuestions = getQuestionsByGradeAndPhase(gradeLevel, attempt.phase);
   for (const q of phaseQuestions) {
@@ -435,7 +435,7 @@ function buildAnswersMap(attempt: AssessmentAttempt, gradeLevel: GradeLevel): Re
   return map;
 }
 
-function reconstructAttempt(
+export function reconstructAttempt(
   studentId: string,
   studentName: string,
   gradeLevel: GradeLevel,

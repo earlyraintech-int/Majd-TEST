@@ -23,6 +23,7 @@ interface RevisionGuideViewProps {
   onToggleChecklistItem: (id: string) => void;
   onStartPostTest?: () => void;
   isParentMode?: boolean;
+  supervisorMode?: boolean;
   externalTabRequest?: { tab: RevisionTab; nonce: number };
 }
 
@@ -37,6 +38,7 @@ export function RevisionGuideView({
   onToggleChecklistItem,
   onStartPostTest,
   isParentMode = false,
+  supervisorMode = false,
   externalTabRequest,
 }: RevisionGuideViewProps) {
   const [activeTab, setActiveTab] = useState<RevisionTab>(externalTabRequest?.tab ?? 'notes');
@@ -184,7 +186,7 @@ export function RevisionGuideView({
               ))}
             </div>
 
-            {onStartPostTest && (
+            {!supervisorMode && onStartPostTest && (
               <button
                 type="button"
                 onClick={onStartPostTest}
@@ -534,8 +536,14 @@ export function RevisionGuideView({
                 {gradeConfig.label} End-of-Term Revision Checklist
               </h2>
               <p className="text-xs text-slate-600">
-                Tick off each skill after revising it.
-                {activeStudent ? ` Items marked Priority match ${activeStudent.name}’s weak strands.` : ''}
+                {supervisorMode
+                  ? `Read-only end-of-term curriculum revision checklist for ${gradeConfig.label}.`
+                  : (
+                    <>
+                      Tick off each skill after revising it.
+                      {activeStudent ? ` Items marked Priority match ${activeStudent.name}’s weak strands.` : ''}
+                    </>
+                  )}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -545,12 +553,14 @@ export function RevisionGuideView({
                 stopLabel="Stop Reading"
                 text={filteredChecklist.map((item, idx) => `Item ${idx + 1}: ${item.text}`).join('. ')}
               />
-              <div className="font-mono-tabular text-sm font-semibold text-slate-900">
-                {completedChecklistCount} / {checklist.length} Completed
-                {completedChecklistCount === checklist.length && checklist.length > 0 && (
-                  <span className="ml-2 text-emerald-700">· All Done!</span>
-                )}
-              </div>
+              {!supervisorMode && (
+                <div className="font-mono-tabular text-sm font-semibold text-slate-900">
+                  {completedChecklistCount} / {checklist.length} Completed
+                  {completedChecklistCount === checklist.length && checklist.length > 0 && (
+                    <span className="ml-2 text-emerald-700">· All Done!</span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -561,8 +571,30 @@ export function RevisionGuideView({
               </div>
             ) : (
               filteredChecklist.map((item) => {
-                const checked = checkedSet.has(item.id);
+                const checked = !supervisorMode && checkedSet.has(item.id);
                 const isPriority = weakStrandSet.has(item.strandId);
+                const itemBody = (
+                  <>
+                    <div className="flex items-center gap-3 min-w-0">
+                      {checked ? (
+                        <CheckSquare className="h-4 w-4 text-[#059669] shrink-0" />
+                      ) : (
+                        <Square className="h-4 w-4 text-slate-400 shrink-0" />
+                      )}
+                      <span className={`text-sm ${checked ? 'text-emerald-900 line-through' : 'text-slate-800'}`}>
+                        {item.text}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-xs shrink-0">
+                      {isPriority && !checked && (
+                        <span className="font-semibold text-amber-700">Priority</span>
+                      )}
+                      <span className="font-mono-tabular text-slate-500">
+                        {item.section ? `${item.section} · ` : ''}Unit {item.unitNumber}
+                      </span>
+                    </div>
+                  </>
+                );
                 return (
                   <div
                     key={item.id}
@@ -570,46 +602,35 @@ export function RevisionGuideView({
                       checked ? 'bg-emerald-50/60' : 'hover:bg-slate-50/80'
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!checked && isParentMode) {
-                          addKidStars(1);
-                          if (completedChecklistCount + 1 === checklist.length) {
-                            playCelebrationFanfare();
-                          } else {
-                            playHappyDing();
+                    {supervisorMode ? (
+                      <div className="flex flex-1 items-center justify-between gap-4 text-left min-w-0 py-1">
+                        {itemBody}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!checked && isParentMode) {
+                            addKidStars(1);
+                            if (completedChecklistCount + 1 === checklist.length) {
+                              playCelebrationFanfare();
+                            } else {
+                              playHappyDing();
+                            }
+                            void recordStudentPortalActivity({
+                              activityType: 'notes',
+                              summary: `Checked ${gradeConfig.label} Unit ${item.unitNumber} checklist`,
+                              gradeLevel,
+                              starsDelta: 1,
+                            });
                           }
-                          void recordStudentPortalActivity({
-                            activityType: 'notes',
-                            summary: `Checked ${gradeConfig.label} Unit ${item.unitNumber} checklist`,
-                            gradeLevel,
-                            starsDelta: 1,
-                          });
-                        }
-                        onToggleChecklistItem(item.id);
-                      }}
-                      className="flex flex-1 items-center justify-between gap-4 text-left min-w-0 py-1"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        {checked ? (
-                          <CheckSquare className="h-4 w-4 text-[#059669] shrink-0" />
-                        ) : (
-                          <Square className="h-4 w-4 text-slate-400 shrink-0" />
-                        )}
-                        <span className={`text-sm ${checked ? 'text-emerald-900 line-through' : 'text-slate-800'}`}>
-                          {item.text}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-3 text-xs shrink-0">
-                        {isPriority && !checked && (
-                          <span className="font-semibold text-amber-700">Priority</span>
-                        )}
-                        <span className="font-mono-tabular text-slate-500">
-                          {item.section ? `${item.section} · ` : ''}Unit {item.unitNumber}
-                        </span>
-                      </div>
-                    </button>
+                          onToggleChecklistItem(item.id);
+                        }}
+                        className="flex flex-1 items-center justify-between gap-4 text-left min-w-0 py-1"
+                      >
+                        {itemBody}
+                      </button>
+                    )}
                     <SpeakButton
                       compact
                       speechId={`chk-${item.id}`}

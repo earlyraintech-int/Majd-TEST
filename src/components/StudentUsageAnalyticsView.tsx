@@ -20,6 +20,7 @@ import { getStudentGradeLevel } from '../utils/analytics';
 interface StudentUsageAnalyticsViewProps {
   students: StudentRecord[];
   onInspectStudent?: (studentId: string, gradeLevel: GradeLevel) => void;
+  supervisorMode?: boolean;
 }
 
 type GradeFilter = 'all' | GradeLevel;
@@ -140,7 +141,11 @@ function StatusBadge({ tier }: { tier: EngagementTier }) {
 export function StudentUsageAnalyticsView({
   students,
   onInspectStudent,
+  supervisorMode = false,
 }: StudentUsageAnalyticsViewProps) {
+  const showStudentLinks = Boolean(onInspectStudent) && !supervisorMode;
+  const showCodeColumn = !supervisorMode;
+
   const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all');
   const [sectionFilter, setSectionFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<UsageStatusFilter>('all');
@@ -170,7 +175,7 @@ export function StudentUsageAnalyticsView({
 
       if (q) {
         const nameMatch = row.student.name.toLowerCase().includes(q);
-        const codeMatch = (row.student.studentCode ?? '').toLowerCase().includes(q);
+        const codeMatch = showCodeColumn && (row.student.studentCode ?? '').toLowerCase().includes(q);
         const sectionMatch = row.student.classSection.toLowerCase().includes(q);
         if (!nameMatch && !codeMatch && !sectionMatch) return false;
       }
@@ -376,7 +381,7 @@ export function StudentUsageAnalyticsView({
       'Student Name',
       'Grade',
       'Class Section',
-      'Entry Code',
+      ...(showCodeColumn ? ['Entry Code'] : []),
       'Engagement Status',
       'Portal Visits',
       'Games Completed',
@@ -396,7 +401,7 @@ export function StudentUsageAnalyticsView({
         `"${row.student.name.replace(/"/g, '""')}"`,
         `"${row.gradeLabel}"`,
         `"${row.student.classSection}"`,
-        `"${row.student.studentCode ?? ''}"`,
+        ...(showCodeColumn ? [`"${row.student.studentCode ?? ''}"`] : []),
         `"${statusText}"`,
         row.visits,
         row.games,
@@ -589,7 +594,7 @@ export function StudentUsageAnalyticsView({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by student name, class, or entry code..."
+              placeholder={showCodeColumn ? 'Search by student name, class, or entry code...' : 'Search by student name or class...'}
               className="min-h-[38px] w-full rounded-lg border border-slate-300 bg-white pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E3A6D] focus:outline-none"
             />
           </div>
@@ -814,7 +819,7 @@ export function StudentUsageAnalyticsView({
                 <th className="py-2 pr-2">#</th>
                 <th className="px-2 py-2">Student Name</th>
                 <th className="px-2 py-2">Class</th>
-                <th className="px-2 py-2">Code</th>
+                {showCodeColumn && <th className="px-2 py-2">Code</th>}
                 <th className="px-2 py-2 text-right">Visits</th>
                 <th className="px-2 py-2 text-right">Games</th>
                 <th className="px-2 py-2 text-right">Wkshts</th>
@@ -824,14 +829,14 @@ export function StudentUsageAnalyticsView({
                 <th className="px-2 py-2 text-right">Stars</th>
                 <th className="px-2 py-2">Last Active</th>
                 <th className="px-2 py-2">Status</th>
-                {onInspectStudent && <th className="no-print py-2 pl-2 text-right">Report</th>}
+                {showStudentLinks && <th className="no-print py-2 pl-2 text-right">Report</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {filteredRows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={onInspectStudent ? 14 : 13}
+                    colSpan={12 + (showCodeColumn ? 1 : 0) + (showStudentLinks ? 1 : 0)}
                     className="py-10 text-center text-sm text-slate-500"
                   >
                     No student usage records match the current filter.
@@ -852,9 +857,11 @@ export function StudentUsageAnalyticsView({
                     <td className="px-2 py-2.5 text-xs text-slate-600 whitespace-nowrap print:py-1.5">
                       {row.student.classSection}
                     </td>
-                    <td className="px-2 py-2.5 font-mono-tabular text-xs font-bold tracking-wider text-[#1E3A6D] whitespace-nowrap print:py-1.5">
-                      {row.student.studentCode ?? '—'}
-                    </td>
+                    {showCodeColumn && (
+                      <td className="px-2 py-2.5 font-mono-tabular text-xs font-bold tracking-wider text-[#1E3A6D] whitespace-nowrap print:py-1.5">
+                        {row.student.studentCode ?? '—'}
+                      </td>
+                    )}
                     <td className="px-2 py-2.5 text-right font-mono-tabular text-slate-700 print:py-1.5">
                       {row.visits}
                     </td>
@@ -889,7 +896,7 @@ export function StudentUsageAnalyticsView({
                     <td className="px-2 py-2.5 print:py-1.5">
                       <StatusBadge tier={row.tier} />
                     </td>
-                    {onInspectStudent && (
+                    {showStudentLinks && onInspectStudent && (
                       <td className="no-print py-2.5 pl-2 text-right whitespace-nowrap">
                         <button
                           type="button"
@@ -908,7 +915,7 @@ export function StudentUsageAnalyticsView({
             {filteredRows.length > 0 && (
               <tfoot>
                 <tr className="border-t-2 border-slate-300 bg-slate-50 font-semibold text-slate-900 print:text-[11px]">
-                  <td colSpan={4} className="px-2 py-2.5 text-xs uppercase tracking-wide text-slate-600">
+                  <td colSpan={showCodeColumn ? 4 : 3} className="px-2 py-2.5 text-xs uppercase tracking-wide text-slate-600">
                     Totals ({filteredRows.length} students)
                   </td>
                   <td className="px-2 py-2.5 text-right font-mono-tabular">
@@ -932,7 +939,7 @@ export function StudentUsageAnalyticsView({
                   <td className="px-2 py-2.5 text-right font-mono-tabular text-amber-800">
                     {summary.totalStars}★
                   </td>
-                  <td colSpan={onInspectStudent ? 3 : 2} className="px-2 py-2.5 text-xs font-normal text-slate-500">
+                  <td colSpan={showStudentLinks ? 3 : 2} className="px-2 py-2.5 text-xs font-normal text-slate-500">
                     {summary.activeStudents} active · {summary.adoptionPct}% adoption
                   </td>
                 </tr>

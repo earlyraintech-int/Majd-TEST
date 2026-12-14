@@ -27,6 +27,7 @@ import {
   PortalControlActivityId,
   StrandId,
   StudentRecord,
+  SupervisorCodeRecord,
   TeacherPortalCodeRecord,
 } from '../types/assessment';
 import {
@@ -37,13 +38,14 @@ import {
 } from '../utils/analytics';
 import { CohortAnalyticsGraphs } from './AnalyticsGraphs';
 import { SpeakButton } from './SpeakButton';
+import { SupervisorPortalCodeCard } from './SupervisorPortalCodeCard';
 import { TeacherPortalCodeCard } from './TeacherPortalCodeCard';
 
 interface ClassOverviewViewProps {
   gradeLevel: GradeLevel;
   onChangeGradeLevel: (grade: GradeLevel) => void;
   students: StudentRecord[];
-  onInspectStudent: (studentId: string) => void;
+  onInspectStudent?: (studentId: string) => void;
   onPrintStudent?: (studentId: string) => void;
   onDeleteStudent?: (studentId: string) => Promise<void>;
   onAssignStudentCode?: (studentId: string, requestedCode?: string) => Promise<string>;
@@ -61,6 +63,12 @@ interface ClassOverviewViewProps {
   onSaveTeacherCode?: (requestedCode?: string) => Promise<void>;
   onToggleTeacherCodeActive?: (active: boolean) => Promise<void>;
   onOpenLearnerPortal?: () => void;
+  supervisorCodeRecord?: SupervisorCodeRecord | null;
+  onSaveSupervisorCode?: (requestedCode?: string) => Promise<void>;
+  onToggleSupervisorCodeActive?: (active: boolean) => Promise<void>;
+  onSyncSupervisorSnapshots?: () => Promise<void>;
+  onOpenSupervisorPortal?: () => void;
+  supervisorMode?: boolean;
 }
 
 interface ParsedBulkStarRow {
@@ -121,8 +129,19 @@ export function ClassOverviewView({
   onSaveTeacherCode,
   onToggleTeacherCodeActive,
   onOpenLearnerPortal,
+  supervisorCodeRecord = null,
+  onSaveSupervisorCode,
+  onToggleSupervisorCodeActive,
+  onSyncSupervisorSnapshots,
+  onOpenSupervisorPortal,
+  supervisorMode = false,
 }: ClassOverviewViewProps) {
   const gradeConfig = getGradeConfig(gradeLevel);
+  const showCodeColumn = !supervisorMode;
+  const showSelectionColumn = !supervisorMode && Boolean(onUpdateStudentAccessControls);
+  const showActionColumn = Boolean(
+    onInspectStudent || (!supervisorMode && (onPrintStudent || onDeleteStudent || onUpdateStudentAccessControls)),
+  );
 
   const [sectionFilter, setSectionFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -292,7 +311,7 @@ export function ClassOverviewView({
       'Student Name',
       'Grade',
       'Class Section',
-      'Student Code',
+      ...(showCodeColumn ? ['Student Code'] : []),
       'Home Visits',
       'Home Activities',
       'Portal Stars',
@@ -316,7 +335,7 @@ export function ClassOverviewView({
         `"${s.name}"`,
         `"${gradeConfig.label}"`,
         `"${s.classSection}"`,
-        `"${s.studentCode ?? ''}"`,
+        ...(showCodeColumn ? [`"${s.studentCode ?? ''}"`] : []),
         stats ? stats.portalVisits : 0,
         activities,
         stats ? stats.starsEarned : 0,
@@ -588,12 +607,22 @@ export function ClassOverviewView({
         </div>
       </div>
 
-      {onSaveTeacherCode && onOpenLearnerPortal && (
+      {!supervisorMode && onSaveTeacherCode && onOpenLearnerPortal && (
         <TeacherPortalCodeCard
           teacherCodeRecord={teacherCodeRecord}
           onSaveCode={onSaveTeacherCode}
           onToggleActive={onToggleTeacherCodeActive}
           onOpenLearnerPortal={onOpenLearnerPortal}
+        />
+      )}
+
+      {!supervisorMode && onSaveSupervisorCode && onOpenSupervisorPortal && (
+        <SupervisorPortalCodeCard
+          supervisorCodeRecord={supervisorCodeRecord}
+          onSaveCode={onSaveSupervisorCode}
+          onToggleActive={onToggleSupervisorCodeActive}
+          onSyncSnapshots={onSyncSupervisorSnapshots}
+          onOpenSupervisorPortal={onOpenSupervisorPortal}
         />
       )}
 
@@ -603,10 +632,13 @@ export function ClassOverviewView({
           <div>
             <h2 className="text-lg font-semibold text-slate-900">Student Assessment Roster</h2>
             <p className="mt-0.5 text-xs text-slate-600">
-              View student entry codes, home portal engagement, diagnostic scores, and individual weakness reports.
+              {supervisorMode
+                ? 'View student home portal engagement, diagnostic scores, and individual weakness reports.'
+                : 'View student entry codes, home portal engagement, diagnostic scores, and individual weakness reports.'}
             </p>
           </div>
-          <div className="no-print flex flex-wrap items-center gap-2">
+          {!supervisorMode && (
+            <div className="no-print flex flex-wrap items-center gap-2">
             {onUpdateStudentAccessControls && sectionStudents.length > 0 && (
               <button
                 type="button"
@@ -706,7 +738,8 @@ export function ClassOverviewView({
                 </span>
               </button>
             )}
-          </div>
+            </div>
+          )}
         </div>
 
         {showBulkStarsPanel && onBulkUpdateStars && (
@@ -993,7 +1026,7 @@ export function ClassOverviewView({
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                {onUpdateStudentAccessControls && (
+                {showSelectionColumn && (
                   <th className="no-print w-9 py-2.5 pr-2">
                     <input
                       type="checkbox"
@@ -1012,19 +1045,22 @@ export function ClassOverviewView({
                 )}
                 <th className="py-2.5 pr-4">Student Name</th>
                 <th className="px-3 py-2.5">Class</th>
-                <th className="px-3 py-2.5">Entry Code</th>
+                {showCodeColumn && <th className="px-3 py-2.5">Entry Code</th>}
                 <th className="px-3 py-2.5">Home Portal Use</th>
                 <th className="px-3 py-2.5 text-right">Pre-Revision</th>
                 <th className="px-3 py-2.5 text-right">Post-Revision</th>
                 <th className="px-3 py-2.5 text-right">Gain</th>
                 <th className="px-3 py-2.5">Weakest Area</th>
-                <th className="no-print py-2.5 pl-4 text-right">Action</th>
+                {showActionColumn && <th className="no-print py-2.5 pl-4 text-right">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {sectionStudents.length === 0 ? (
                 <tr>
-                  <td colSpan={onUpdateStudentAccessControls ? 10 : 9} className="py-8 text-center text-sm text-slate-500">
+                  <td
+                    colSpan={7 + (showSelectionColumn ? 1 : 0) + (showCodeColumn ? 1 : 0) + (showActionColumn ? 1 : 0)}
+                    className="py-8 text-center text-sm text-slate-500"
+                  >
                     No students match the current filter.
                   </td>
                 </tr>
@@ -1066,7 +1102,7 @@ export function ClassOverviewView({
                         isTargetDelete ? 'bg-red-50/50' : isSelectedRow ? 'bg-sky-50/50' : 'hover:bg-slate-50/70'
                       }`}
                     >
-                      {onUpdateStudentAccessControls && (
+                      {showSelectionColumn && (
                         <td className="no-print py-3 pr-2">
                           <input
                             type="checkbox"
@@ -1089,7 +1125,8 @@ export function ClassOverviewView({
                       )}
                       <td className="py-3 pr-4 font-semibold text-slate-900">{student.name}</td>
                       <td className="px-3 py-3 text-xs text-slate-600 whitespace-nowrap">{student.classSection}</td>
-                      <td className="px-3 py-3 text-xs">
+                      {showCodeColumn && (
+                        <td className="px-3 py-3 text-xs">
                         {isEditingCode && onAssignStudentCode ? (
                           <div className="no-print flex flex-wrap items-center gap-1.5">
                             <input
@@ -1168,6 +1205,7 @@ export function ClassOverviewView({
                           </div>
                         )}
                       </td>
+                      )}
                       <td className="px-3 py-3 text-xs">
                         {isEditingStars && onUpdateStudentStars ? (
                           <div className="no-print flex flex-wrap items-center gap-1.5">
@@ -1265,58 +1303,62 @@ export function ClassOverviewView({
                             : 'All Strands Mastered'
                           : 'Not Tested'}
                       </td>
-                      <td className="no-print py-3 pl-4 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
-                          {onUpdateStudentAccessControls && (
-                            <button
-                              type="button"
-                              onClick={() => openAccessControlsModal([student])}
-                              title={`Lock or unlock activities and worksheets for ${student.name}`}
-                              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                                lockCount > 0
-                                  ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                              }`}
-                            >
-                              <Lock className="h-3.5 w-3.5" />
-                              <span>{lockCount > 0 ? `Locks (${lockCount})` : 'Locks'}</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onInspectStudent(student.id)}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-[#1E3A6D] transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-                          >
-                            <span>View Report</span>
-                            <ArrowUpRight className="h-3.5 w-3.5" />
-                          </button>
-                          {onPrintStudent && (
-                            <button
-                              type="button"
-                              onClick={() => onPrintStudent(student.id)}
-                              title={`Print individual report for ${student.name}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-                            >
-                              <Printer className="h-3.5 w-3.5" />
-                              <span>Print</span>
-                            </button>
-                          )}
-                          {onDeleteStudent && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setConfirmDeleteId(student.id);
-                                setDeleteError('');
-                              }}
-                              title={`Remove ${student.name}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-50 whitespace-nowrap shrink-0"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              <span>Remove</span>
-                            </button>
-                          )}
-                        </div>
-                      </td>
+                      {showActionColumn && (
+                        <td className="no-print py-3 pl-4 text-right">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {!supervisorMode && onUpdateStudentAccessControls && (
+                              <button
+                                type="button"
+                                onClick={() => openAccessControlsModal([student])}
+                                title={`Lock or unlock activities and worksheets for ${student.name}`}
+                                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                  lockCount > 0
+                                    ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <Lock className="h-3.5 w-3.5" />
+                                <span>{lockCount > 0 ? `Locks (${lockCount})` : 'Locks'}</span>
+                              </button>
+                            )}
+                            {onInspectStudent && (
+                              <button
+                                type="button"
+                                onClick={() => onInspectStudent(student.id)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-[#1E3A6D] transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                              >
+                                <span>View Report</span>
+                                <ArrowUpRight className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {!supervisorMode && onPrintStudent && (
+                              <button
+                                type="button"
+                                onClick={() => onPrintStudent(student.id)}
+                                title={`Print individual report for ${student.name}`}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                              >
+                                <Printer className="h-3.5 w-3.5" />
+                                <span>Print</span>
+                              </button>
+                            )}
+                            {!supervisorMode && onDeleteStudent && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmDeleteId(student.id);
+                                  setDeleteError('');
+                                }}
+                                title={`Remove ${student.name}`}
+                                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-50 whitespace-nowrap shrink-0"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>Remove</span>
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })

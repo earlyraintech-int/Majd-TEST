@@ -201,6 +201,44 @@ export interface TeacherPortalCodeRecord {
   updatedAtIso: string;
 }
 
+export interface SupervisorCodeRecord {
+  code: string;
+  ownerUid: string;
+  supervisorName: string;
+  active: boolean;
+  lastSyncedAt: string;
+  totalStudentsSynced: number;
+  updatedAtIso: string;
+}
+
+export interface SupervisorStudentSnapshotEntry {
+  id: string;
+  name: string;
+  gradeLevel: GradeLevel;
+  classSection: string;
+  starsEarned: number;
+  portalVisits: number;
+  gamesCompleted: number;
+  worksheetsCompleted: number;
+  notesViewed: number;
+  flashcardsReviewed: number;
+  lastActivityLabel: string;
+  lastActivityAt: string;
+  checklistIds?: string[];
+  preScore?: number;
+  preTotal?: number;
+  prePercentage?: number;
+  preDurationSeconds?: number;
+  preCompletedAt?: string;
+  preAnswersMap?: Record<string, number>;
+  postScore?: number;
+  postTotal?: number;
+  postPercentage?: number;
+  postDurationSeconds?: number;
+  postCompletedAt?: string;
+  postAnswersMap?: Record<string, number>;
+}
+
 export interface PortalActivityLogItem {
   id: string;
   code: string;

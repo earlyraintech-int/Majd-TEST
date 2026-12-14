@@ -368,6 +368,147 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSupervisorCodeDoc(data, code) {
+      return data.keys().hasAll([
+          'code',
+          'ownerUid',
+          'supervisorName',
+          'active',
+          'lastSyncedAt',
+          'totalStudentsSynced',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'ownerUid',
+          'supervisorName',
+          'active',
+          'lastSyncedAt',
+          'totalStudentsSynced',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidStudentCode(data.code) && data.code == code
+        && isValidId(data.ownerUid)
+        && data.supervisorName is string && data.supervisorName.size() >= 2 && data.supervisorName.size() <= 80
+        && data.active is bool
+        && data.lastSyncedAt is string && data.lastSyncedAt.size() <= 40
+        && data.totalStudentsSynced is int && data.totalStudentsSynced >= 0 && data.totalStudentsSynced <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupervisorStudentEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll([
+          'id',
+          'name',
+          'gradeLevel',
+          'classSection',
+          'starsEarned',
+          'portalVisits',
+          'gamesCompleted',
+          'worksheetsCompleted',
+          'notesViewed',
+          'flashcardsReviewed',
+          'lastActivityLabel',
+          'lastActivityAt'
+        ])
+        && entry.keys().hasOnly([
+          'id',
+          'name',
+          'gradeLevel',
+          'classSection',
+          'starsEarned',
+          'portalVisits',
+          'gamesCompleted',
+          'worksheetsCompleted',
+          'notesViewed',
+          'flashcardsReviewed',
+          'lastActivityLabel',
+          'lastActivityAt',
+          'checklistIds',
+          'preScore',
+          'preTotal',
+          'prePercentage',
+          'preDurationSeconds',
+          'preCompletedAt',
+          'preAnswersMap',
+          'postScore',
+          'postTotal',
+          'postPercentage',
+          'postDurationSeconds',
+          'postCompletedAt',
+          'postAnswersMap'
+        ])
+        && isValidId(entry.id)
+        && entry.name is string && entry.name.size() >= 2 && entry.name.size() <= 80
+        && entry.gradeLevel is string && entry.gradeLevel.size() == 6 && entry.gradeLevel in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+        && entry.classSection is string
+        && entry.classSection.size() == 8
+        && entry.classSection in ['Grade 1A', 'Grade 1B', 'Grade 1C', 'Grade 2A', 'Grade 2B', 'Grade 2C', 'Grade 3A', 'Grade 3B', 'Grade 3C', 'Grade 4A', 'Grade 4B', 'Grade 4C', 'Grade 5A', 'Grade 5B', 'Grade 5C', 'Grade 6A', 'Grade 6B', 'Grade 6C']
+        && entry.starsEarned is int && entry.starsEarned >= 0 && entry.starsEarned <= 100000
+        && entry.portalVisits is int && entry.portalVisits >= 0 && entry.portalVisits <= 100000
+        && entry.gamesCompleted is int && entry.gamesCompleted >= 0 && entry.gamesCompleted <= 100000
+        && entry.worksheetsCompleted is int && entry.worksheetsCompleted >= 0 && entry.worksheetsCompleted <= 100000
+        && entry.notesViewed is int && entry.notesViewed >= 0 && entry.notesViewed <= 100000
+        && entry.flashcardsReviewed is int && entry.flashcardsReviewed >= 0 && entry.flashcardsReviewed <= 100000
+        && entry.lastActivityLabel is string && entry.lastActivityLabel.size() <= 120
+        && entry.lastActivityAt is string && entry.lastActivityAt.size() <= 40
+        && (!('checklistIds' in entry) || (
+          entry.checklistIds is list &&
+          entry.checklistIds.size() <= 45 &&
+          (
+            entry.checklistIds.size() == 0 ||
+            (entry.checklistIds[0] is string && entry.checklistIds[0].size() >= 1 && entry.checklistIds[0].size() <= 24)
+          )
+        ))
+        && (!('preScore' in entry) || (entry.preScore is int && entry.preScore >= 0 && entry.preScore <= 18))
+        && (!('preTotal' in entry) || (entry.preTotal is int && entry.preTotal == 18))
+        && (!('prePercentage' in entry) || (entry.prePercentage is int && entry.prePercentage >= 0 && entry.prePercentage <= 100))
+        && (!('preDurationSeconds' in entry) || (entry.preDurationSeconds is int && entry.preDurationSeconds >= 1 && entry.preDurationSeconds <= 14400))
+        && (!('preCompletedAt' in entry) || (entry.preCompletedAt is string && entry.preCompletedAt.size() >= 10 && entry.preCompletedAt.size() <= 40))
+        && (!('preAnswersMap' in entry) || (entry.preAnswersMap is map && entry.preAnswersMap.size() == 18))
+        && (!('postScore' in entry) || (entry.postScore is int && entry.postScore >= 0 && entry.postScore <= 18))
+        && (!('postTotal' in entry) || (entry.postTotal is int && entry.postTotal == 18))
+        && (!('postPercentage' in entry) || (entry.postPercentage is int && entry.postPercentage >= 0 && entry.postPercentage <= 100))
+        && (!('postDurationSeconds' in entry) || (entry.postDurationSeconds is int && entry.postDurationSeconds >= 1 && entry.postDurationSeconds <= 14400))
+        && (!('postCompletedAt' in entry) || (entry.postCompletedAt is string && entry.postCompletedAt.size() >= 10 && entry.postCompletedAt.size() <= 40))
+        && (!('postAnswersMap' in entry) || (entry.postAnswersMap is map && entry.postAnswersMap.size() == 18));
+    }
+
+    function isValidSupervisorGradeSnapshot(data, gradeId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'gradeLevel',
+          'studentCount',
+          'students',
+          'syncedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'gradeLevel',
+          'studentCount',
+          'students',
+          'syncedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.gradeLevel is string && data.gradeLevel.size() == 6
+        && data.gradeLevel in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+        && data.gradeLevel == gradeId
+        && data.studentCount is int && data.studentCount >= 0 && data.studentCount <= 300
+        && data.students is list && data.students.size() <= 300
+        && (data.students.size() == 0 || isValidSupervisorStudentEntry(data.students[0]))
+        && data.syncedAt is string && data.syncedAt.size() >= 10 && data.syncedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -----------------------------------------------------------------------
     // Collection Rules
     // -----------------------------------------------------------------------
@@ -627,6 +768,69 @@ service cloud.firestore {
 
       allow delete: if isValidStudentCode(code)
         && isAdmin();
+    }
+
+    match /supervisorCodes/{code} {
+      allow get: if isValidStudentCode(code) && (
+        isAdmin() ||
+        existing().active == true
+      );
+
+      allow list: if isAdmin();
+
+      allow create: if isValidStudentCode(code)
+        && isAdmin()
+        && isValidSupervisorCodeDoc(incoming(), code)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidStudentCode(code)
+        && isAdmin()
+        && isValidSupervisorCodeDoc(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidStudentCode(code)
+        && isAdmin();
+
+      match /grades/{gradeId} {
+        allow get: if isValidStudentCode(code)
+          && gradeId in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+          && (
+            isAdmin() ||
+            (
+              exists(/databases/$(database)/documents/supervisorCodes/$(code)) &&
+              get(/databases/$(database)/documents/supervisorCodes/$(code)).data.active == true
+            )
+          );
+
+        allow list: if isAdmin();
+
+        allow create: if isValidStudentCode(code)
+          && gradeId in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+          && isAdmin()
+          && isValidSupervisorGradeSnapshot(incoming(), gradeId)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/supervisorCodes/$(code));
+
+        allow update: if isValidStudentCode(code)
+          && gradeId in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+          && isAdmin()
+          && isValidSupervisorGradeSnapshot(incoming(), gradeId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().gradeLevel == existing().gradeLevel
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isValidStudentCode(code)
+          && gradeId in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+          && isAdmin();
+      }
     }
   }
 }

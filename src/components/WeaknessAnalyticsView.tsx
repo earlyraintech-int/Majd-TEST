@@ -35,9 +35,10 @@ interface WeaknessAnalyticsViewProps {
   students: StudentRecord[];
   activeStudentId: string;
   onSelectStudent: (studentId: string) => void;
-  onLaunchTest: (phase: AssessmentPhase) => void;
-  onOpenRevisionStrand: (strandId: StrandId) => void;
+  onLaunchTest?: (phase: AssessmentPhase) => void;
+  onOpenRevisionStrand?: (strandId: StrandId) => void;
   isKioskMode?: boolean;
+  supervisorMode?: boolean;
   onNextStudent?: () => void;
   autoPrintNonce?: number;
   onDeleteStudent?: (studentId: string) => Promise<void>;
@@ -88,6 +89,7 @@ export function WeaknessAnalyticsView({
   onLaunchTest,
   onOpenRevisionStrand,
   isKioskMode = false,
+  supervisorMode = false,
   onNextStudent,
   autoPrintNonce = 0,
   onDeleteStudent,
@@ -158,20 +160,23 @@ export function WeaknessAnalyticsView({
         )}
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center">
           <h2 className="text-xl font-bold text-slate-900">
-            No {gradeConfig.label} Student Profiles Saved Yet
+            No {gradeConfig.label} Student Profiles {supervisorMode ? 'Synced' : 'Saved'} Yet
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">
-            Have a {gradeConfig.label} student type their name and take the Pre-Revision Diagnostic Test first to
-            generate their weakness analytics report.
+            {supervisorMode
+              ? `No ${gradeConfig.label} student records are available in the synced supervisor snapshot yet.`
+              : `Have a ${gradeConfig.label} student type their name and take the Pre-Revision Diagnostic Test first to generate their weakness analytics report.`}
           </p>
-          <button
-            type="button"
-            onClick={() => onLaunchTest('pre')}
-            className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#162C54]"
-          >
-            <Play className="h-4 w-4" />
-            <span>Start {gradeConfig.label} Pre-Revision Test</span>
-          </button>
+          {!supervisorMode && onLaunchTest && (
+            <button
+              type="button"
+              onClick={() => onLaunchTest('pre')}
+              className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#162C54]"
+            >
+              <Play className="h-4 w-4" />
+              <span>Start {gradeConfig.label} Pre-Revision Test</span>
+            </button>
+          )}
         </div>
       </section>
     );
@@ -310,7 +315,7 @@ export function WeaknessAnalyticsView({
             </button>
           )}
 
-          {!isKioskMode && onDeleteStudent && (
+          {!isKioskMode && !supervisorMode && onDeleteStudent && (
             <button
               type="button"
               onClick={() => {
@@ -333,38 +338,40 @@ export function WeaknessAnalyticsView({
               <UserPlus className="h-4 w-4" />
               <span>Done — Next Student</span>
             </button>
-          ) : !student.preAttempt ? (
-            <button
-              type="button"
-              onClick={() => onLaunchTest('pre')}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#162C54] whitespace-nowrap shrink-0"
-            >
-              <Play className="h-4 w-4" />
-              <span>Take Pre-Revision Test</span>
-            </button>
-          ) : !student.postAttempt ? (
-            <button
-              type="button"
-              onClick={() => onLaunchTest('post')}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#2E8B57] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#236E44] whitespace-nowrap shrink-0"
-            >
-              <Play className="h-4 w-4" />
-              <span>Take Post-Revision Test</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onLaunchTest('post')}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Play className="h-4 w-4" />
-              <span>Retake Post-Revision</span>
-            </button>
-          )}
+          ) : !supervisorMode && onLaunchTest ? (
+            !student.preAttempt ? (
+              <button
+                type="button"
+                onClick={() => onLaunchTest('pre')}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#162C54] whitespace-nowrap shrink-0"
+              >
+                <Play className="h-4 w-4" />
+                <span>Take Pre-Revision Test</span>
+              </button>
+            ) : !student.postAttempt ? (
+              <button
+                type="button"
+                onClick={() => onLaunchTest('post')}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#2E8B57] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#236E44] whitespace-nowrap shrink-0"
+              >
+                <Play className="h-4 w-4" />
+                <span>Take Post-Revision Test</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onLaunchTest('post')}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Play className="h-4 w-4" />
+                <span>Retake Post-Revision</span>
+              </button>
+            )
+          ) : null}
         </div>
       </div>
 
-      {!isKioskMode && confirmingDelete && onDeleteStudent && (
+      {!isKioskMode && !supervisorMode && confirmingDelete && onDeleteStudent && (
         <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-5 py-3.5 text-xs text-red-950">
           <div>
             Remove <strong className="font-semibold">{student.name}</strong> ({student.classSection})? This permanently
@@ -414,15 +421,24 @@ export function WeaknessAnalyticsView({
                 <KeyRound className="h-4 w-4" />
               </div>
               <div>
-                <h2 className="text-sm font-bold text-slate-900">Home Portal Activity &amp; Entry Code</h2>
+                <h2 className="text-sm font-bold text-slate-900">
+                  {supervisorMode ? 'Home Portal Engagement Summary' : 'Home Portal Activity & Entry Code'}
+                </h2>
                 <p className="text-xs text-slate-600">
-                  {student.name} enters this entry code on <span className="font-mono-tabular">majdict.vercel.app</span>{' '}
-                  to access class revision and log home practice without signing in.
+                  {supervisorMode
+                    ? `Read-only summary of ${student.name}'s home revision visits, activities, and stars.`
+                    : (
+                      <>
+                        {student.name} enters this entry code on <span className="font-mono-tabular">majdict.vercel.app</span>{' '}
+                        to access class revision and log home practice without signing in.
+                      </>
+                    )}
                 </p>
               </div>
             </div>
 
-            <div className="no-print flex flex-wrap items-center gap-2">
+            {!supervisorMode && (
+              <div className="no-print flex flex-wrap items-center gap-2">
               {editingCode && onAssignStudentCode ? (
                 <>
                   <input
@@ -519,6 +535,7 @@ export function WeaknessAnalyticsView({
                 </>
               )}
             </div>
+            )}
           </div>
 
           {codeError && (
@@ -614,17 +631,20 @@ export function WeaknessAnalyticsView({
             No diagnostic tests recorded yet for {student.name}
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">
-            Start with the Pre-Revision Test (Form A) to measure baseline understanding across all{' '}
-            {studentGradeCfg.units.length} ICT & STEM units and automatically highlight areas needing revision.
+            {supervisorMode
+              ? `Diagnostic Pre-Revision and Post-Revision scores for ${student.name} will appear here once completed.`
+              : `Start with the Pre-Revision Test (Form A) to measure baseline understanding across all ${studentGradeCfg.units.length} ICT & STEM units and automatically highlight areas needing revision.`}
           </p>
-          <button
-            type="button"
-            onClick={() => onLaunchTest('pre')}
-            className="no-print mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#162C54]"
-          >
-            <Play className="h-4 w-4" />
-            <span>Begin Pre-Revision Test</span>
-          </button>
+          {!supervisorMode && onLaunchTest && (
+            <button
+              type="button"
+              onClick={() => onLaunchTest('pre')}
+              className="no-print mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1E3A6D] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#162C54]"
+            >
+              <Play className="h-4 w-4" />
+              <span>Begin Pre-Revision Test</span>
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -790,7 +810,7 @@ export function WeaknessAnalyticsView({
 
                   <div className="flex items-center justify-between gap-3 md:col-span-3 md:justify-end print:col-span-3 print:justify-end">
                     <StatusIndicator status={item.status} />
-                    {!isKioskMode && item.latestPercentage < 80 && (
+                    {!isKioskMode && !supervisorMode && onOpenRevisionStrand && item.latestPercentage < 80 && (
                       <button
                         type="button"
                         onClick={() => onOpenRevisionStrand(item.strand.id)}
