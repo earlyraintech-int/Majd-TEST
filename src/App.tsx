@@ -583,13 +583,18 @@ function AppShell() {
           <ParentPortalView
             selectedGrade={parentSelectedGrade}
             onSelectGrade={(grade) => {
-              const enteringFromPicker = parentSelectedGrade === null && grade !== null;
-              setParentSelectedGrade(grade);
-              if (enteringFromPicker && grade) {
+              const currentSession = getLinkedStudentCode();
+              const resolvedGrade =
+                grade && currentSession && !currentSession.isTeacherPreview
+                  ? currentSession.gradeLevel
+                  : grade;
+              const enteringFromPicker = parentSelectedGrade === null && resolvedGrade !== null;
+              setParentSelectedGrade(resolvedGrade);
+              if (enteringFromPicker && resolvedGrade) {
                 const locks = computePortalLocksForGrade(
-                  linkedPortalSession,
-                  getGradeConfig(grade).strands.map((s) => s.id),
-                  isStemLabSupportedGrade(grade),
+                  currentSession ?? linkedPortalSession,
+                  getGradeConfig(resolvedGrade).strands.map((s) => s.id),
+                  isStemLabSupportedGrade(resolvedGrade),
                 );
                 if (!locks.practiceLocked) {
                   setParentPage('practice');

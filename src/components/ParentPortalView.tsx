@@ -219,6 +219,8 @@ export function ParentPortalView({
     onChangePage,
   ]);
 
+  const isStudentGradeLocked = Boolean(linkedStudent && !linkedStudent.isTeacherPreview);
+
   const requiresPostRevisionGate = Boolean(
     linkedStudent && !linkedStudent.isTeacherPreview && !isPostRevisionPassed(linkedStudent),
   );
@@ -232,13 +234,12 @@ export function ParentPortalView({
     if (
       selectedGrade &&
       linkedStudent &&
-      !linkedStudent.isTeacherPreview &&
-      requiresPostRevisionGate &&
+      isStudentGradeLocked &&
       selectedGrade !== linkedStudent.gradeLevel
     ) {
       onSelectGrade(linkedStudent.gradeLevel);
     }
-  }, [selectedGrade, linkedStudent, requiresPostRevisionGate, onSelectGrade]);
+  }, [selectedGrade, linkedStudent, isStudentGradeLocked, onSelectGrade]);
 
   useEffect(() => {
     if (selectedGrade && activePage === 'notes' && linkedStudent && !portalLocks.notesLocked && !requiresPostRevisionGate) {
@@ -248,7 +249,8 @@ export function ParentPortalView({
 
   const handleSelectGradeCard = (grade: GradeLevel) => {
     if (linkedStudent) {
-      if (!linkedStudent.isTeacherPreview && !isPostRevisionPassed(linkedStudent)) {
+      if (!linkedStudent.isTeacherPreview) {
+        if (grade !== linkedStudent.gradeLevel) return;
         onSelectGrade(linkedStudent.gradeLevel);
         return;
       }
@@ -408,9 +410,11 @@ export function ParentPortalView({
               Pick Your Class &amp; Start Playing!
             </h1>
             <p className="mx-auto max-w-xl text-sm leading-relaxed text-slate-200">
-              {linkedStudent
-                ? 'Choose your grade below for colourful Practice Games, picture Revision Notes, and fun Worksheets.'
-                : 'Select your class below and enter your entry code from your teacher slip to get started.'}
+              {isStudentGradeLocked && linkedStudent
+                ? `Open your ${getGradeConfig(linkedStudent.gradeLevel).label} class below for Practice Games, picture Revision Notes, and Worksheets.`
+                : linkedStudent
+                  ? 'Choose your grade below for colourful Practice Games, picture Revision Notes, and fun Worksheets.'
+                  : 'Select your class below and enter your entry code from your teacher slip to get started.'}
             </p>
             <div className="pt-2 flex flex-wrap items-center justify-center gap-6 text-xs font-medium text-sky-100">
               <span className="inline-flex items-center gap-2">
@@ -642,39 +646,73 @@ export function ParentPortalView({
           {ALL_GRADES.map((g) => {
             const cfg = getGradeConfig(g);
             const theme = GRADE_THEMES[g];
+            const isOtherClassForStudent = isStudentGradeLocked && g !== linkedStudent?.gradeLevel;
             return (
               <button
                 key={g}
                 type="button"
+                disabled={isOtherClassForStudent}
+                title={
+                  isOtherClassForStudent && linkedStudent
+                    ? `Your account is enrolled in ${getGradeConfig(linkedStudent.gradeLevel).label}`
+                    : undefined
+                }
                 onClick={() => handleSelectGradeCard(g)}
-                className={`group flex flex-col justify-between rounded-xl border p-6 text-left transition-all duration-150 hover:-translate-y-0.5 ${theme.cardBg}`}
+                className={`group flex flex-col justify-between rounded-xl border p-6 text-left transition-all duration-150 ${
+                  isOtherClassForStudent
+                    ? 'cursor-not-allowed border-slate-200 bg-slate-100/80 opacity-65'
+                    : `hover:-translate-y-0.5 ${theme.cardBg}`
+                }`}
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="space-y-1.5">
-                    <div className={`text-xs font-medium ${theme.metaText}`}>
+                    <div
+                      className={`text-xs font-medium ${
+                        isOtherClassForStudent ? 'text-slate-500' : theme.metaText
+                      }`}
+                    >
                       {cfg.subject} · <span className="font-mono-tabular">{cfg.units.length}</span> Units ·{' '}
                       <span className="font-mono-tabular">{cfg.strands.length}</span> Worksheets
                     </div>
-                    <div className={`text-2xl font-bold tracking-tight ${theme.titleText}`}>
+                    <div
+                      className={`text-2xl font-bold tracking-tight ${
+                        isOtherClassForStudent ? 'text-slate-600' : theme.titleText
+                      }`}
+                    >
                       {cfg.label}
                     </div>
                   </div>
                   <div
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl font-display text-lg font-bold ${theme.badgeBg}`}
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl font-display text-lg font-bold ${
+                      isOtherClassForStudent ? 'bg-slate-300 text-slate-600' : theme.badgeBg
+                    }`}
                   >
-                    G{theme.num}
+                    {isOtherClassForStudent ? <Lock className="h-5 w-5" /> : `G${theme.num}`}
                   </div>
                 </div>
 
-                <div className={`mt-6 inline-flex items-center gap-1.5 text-xs font-semibold ${theme.ctaText}`}>
-                  <span>
-                    {linkedStudent?.isTeacherPreview
-                      ? `Preview ${cfg.label}`
-                      : linkedStudent
-                      ? `Start ${cfg.label}`
-                      : `Select ${cfg.label} · Enter Code`}
-                  </span>
-                  <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                <div
+                  className={`mt-6 inline-flex items-center gap-1.5 text-xs font-semibold ${
+                    isOtherClassForStudent ? 'text-slate-500' : theme.ctaText
+                  }`}
+                >
+                  {isOtherClassForStudent && linkedStudent ? (
+                    <>
+                      <Lock className="h-3.5 w-3.5 shrink-0" />
+                      <span>Locked · Your class is {getGradeConfig(linkedStudent.gradeLevel).label}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        {linkedStudent?.isTeacherPreview
+                          ? `Preview ${cfg.label}`
+                          : linkedStudent
+                            ? `Start ${cfg.label}`
+                            : `Select ${cfg.label} · Enter Code`}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </>
+                  )}
                 </div>
               </button>
             );
@@ -832,20 +870,30 @@ export function ParentPortalView({
             <span>{soundEnabled ? 'Sound On' : 'Muted'}</span>
           </button>
 
-          <select
-            aria-label="Switch class grade"
-            disabled={showPostRevisionGate}
-            title={showPostRevisionGate ? `Score ${POST_REVISION_PASS_PERCENT}%+ on your Post-Revision Test first` : undefined}
-            value={gradeLevel}
-            onChange={(e) => onSelectGrade(e.target.value as GradeLevel)}
-            className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-[#1E3A6D] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
-          >
-            {ALL_GRADES.map((g) => (
-              <option key={g} value={g}>
-                {getGradeConfig(g).label}
-              </option>
-            ))}
-          </select>
+          {isStudentGradeLocked ? (
+            <div
+              title={`Locked to your assigned class (${gradeConfig.label})`}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0"
+            >
+              <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              <span>{gradeConfig.label} Only</span>
+            </div>
+          ) : (
+            <select
+              aria-label="Switch class grade"
+              disabled={showPostRevisionGate}
+              title={showPostRevisionGate ? `Score ${POST_REVISION_PASS_PERCENT}%+ on your Post-Revision Test first` : undefined}
+              value={gradeLevel}
+              onChange={(e) => onSelectGrade(e.target.value as GradeLevel)}
+              className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-[#1E3A6D] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+            >
+              {ALL_GRADES.map((g) => (
+                <option key={g} value={g}>
+                  {getGradeConfig(g).label}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 
@@ -941,7 +989,11 @@ export function ParentPortalView({
         ) : (
           <RevisionGuideView
             gradeLevel={gradeLevel}
-            onChangeGradeLevel={(g) => onSelectGrade(g)}
+            onChangeGradeLevel={(g) => {
+              if (!isStudentGradeLocked) {
+                onSelectGrade(g);
+              }
+            }}
             externalWeakStrandIds={linkedWeakStrandIds}
             selectedStrandFilter={
               selectedStrandFilter === 'all' && priorityFocusEnabled && linkedWeakStrandIds.length > 0
