@@ -34,6 +34,7 @@ import { InteractivePracticeDeck } from './InteractivePracticeDeck';
 import { PortalSpotlightModal } from './PortalSpotlightModal';
 import { RevisionGuideView, RevisionTab } from './RevisionGuideView';
 import { StemBadgesShelf } from './StemBadgesShelf';
+import { StudentExamWorksheetView } from './StudentExamWorksheetView';
 import { StudentPortalPostTestGate } from './StudentPortalPostTestGate';
 
 export type ParentPage = 'worksheets' | 'practice' | 'notes';
@@ -67,6 +68,7 @@ export function ParentPortalView({
 }: ParentPortalViewProps) {
   const [selectedStrandFilter, setSelectedStrandFilter] = useState<StrandId | 'all' | 'weak_only'>('all');
   const [priorityFocusEnabled, setPriorityFocusEnabled] = useState(true);
+  const [grade1WorksheetMode, setGrade1WorksheetMode] = useState<'exam' | 'topics'>('exam');
   const [checkedByGrade, setCheckedByGrade] = useState<Record<string, string[]>>({});
   const [revisionTabRequest, setRevisionTabRequest] = useState<{ tab: RevisionTab; nonce: number }>({
     tab: 'notes',
@@ -143,6 +145,7 @@ export function ParentPortalView({
   useEffect(() => {
     setSelectedStrandFilter('all');
     setPriorityFocusEnabled(true);
+    setGrade1WorksheetMode('exam');
   }, [selectedGrade, linkedStudent?.code]);
 
   useEffect(() => {
@@ -187,8 +190,8 @@ export function ParentPortalView({
   const unlockedWorksheetCount = useMemo(() => {
     if (portalLocks.allWorksheetsFlag) return 0;
     const disabledSet = new Set<string>(portalLocks.disabledWorksheetStrands);
-    return strands.filter((s) => !disabledSet.has(s.id)).length;
-  }, [strands, portalLocks.allWorksheetsFlag, portalLocks.disabledWorksheetStrands]);
+    return strands.filter((s) => !disabledSet.has(s.id)).length + (gradeLevel === 'grade1' ? 1 : 0);
+  }, [strands, portalLocks.allWorksheetsFlag, portalLocks.disabledWorksheetStrands, gradeLevel]);
 
   const canSwitchToOtherActivity = Boolean(
     linkedStudent && !linkedStudent.isTeacherPreview && unlockedPracticeCount + unlockedWorksheetCount > 1,
@@ -936,23 +939,67 @@ export function ParentPortalView({
 
       {/* PAGE 1: WORKSHEETS */}
       {activePage === 'worksheets' && (
-        <GroupedTopicWorksheets
-          gradeLevel={gradeLevel}
-          selectedStrandId={selectedStrandFilter}
-          weakStrandIds={linkedWeakStrandIds}
-          disabledStrandIds={portalLocks.disabledWorksheetStrands}
-          allWorksheetsDisabled={portalLocks.allWorksheetsFlag}
-          notesDisabled={portalLocks.notesLocked}
-          lastCompletedActivityKey={activeLastCompletedActivityKey}
-          canSwitchToOtherActivity={canSwitchToOtherActivity}
-          onOpenPractice={!portalLocks.practiceLocked ? () => onChangePage('practice') : undefined}
-          onSelectStrand={(strandId) => setSelectedStrandFilter(strandId)}
-          onOpenNotesForStrand={(strandId) => {
-            setSelectedStrandFilter(strandId);
-            setRevisionTabRequest((prev) => ({ tab: 'notes', nonce: prev.nonce + 1 }));
-            onChangePage('notes');
-          }}
-        />
+        <div className="space-y-5">
+          {gradeLevel === 'grade1' && !portalLocks.allWorksheetsFlag && (
+            <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/70 p-3.5">
+              <div className="text-xs text-sky-950">
+                <strong className="font-bold">Grade 1 Worksheets:</strong> Choose the 20-mark Term Revision
+                Worksheet or practice by topic pack.
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGrade1WorksheetMode('exam')}
+                  className={`min-h-[36px] rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    grade1WorksheetMode === 'exam'
+                      ? 'border-[#0284C7] bg-[#0284C7] text-white'
+                      : 'border-sky-200 bg-white text-sky-950 hover:bg-sky-100/70'
+                  }`}
+                >
+                  Term Worksheet (20 Marks)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGrade1WorksheetMode('topics')}
+                  className={`min-h-[36px] rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    grade1WorksheetMode === 'topics'
+                      ? 'border-[#1E3A6D] bg-[#1E3A6D] text-white'
+                      : 'border-sky-200 bg-white text-slate-700 hover:bg-white/90'
+                  }`}
+                >
+                  Topic Worksheets ({strands.length} Packs)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {gradeLevel === 'grade1' && !portalLocks.allWorksheetsFlag && grade1WorksheetMode === 'exam' ? (
+            <StudentExamWorksheetView
+              lastCompletedActivityKey={activeLastCompletedActivityKey}
+              canSwitchToOtherActivity={canSwitchToOtherActivity}
+              onOpenTopicWorksheets={() => setGrade1WorksheetMode('topics')}
+              onOpenPractice={!portalLocks.practiceLocked ? () => onChangePage('practice') : undefined}
+            />
+          ) : (
+            <GroupedTopicWorksheets
+              gradeLevel={gradeLevel}
+              selectedStrandId={selectedStrandFilter}
+              weakStrandIds={linkedWeakStrandIds}
+              disabledStrandIds={portalLocks.disabledWorksheetStrands}
+              allWorksheetsDisabled={portalLocks.allWorksheetsFlag}
+              notesDisabled={portalLocks.notesLocked}
+              lastCompletedActivityKey={activeLastCompletedActivityKey}
+              canSwitchToOtherActivity={canSwitchToOtherActivity}
+              onOpenPractice={!portalLocks.practiceLocked ? () => onChangePage('practice') : undefined}
+              onSelectStrand={(strandId) => setSelectedStrandFilter(strandId)}
+              onOpenNotesForStrand={(strandId) => {
+                setSelectedStrandFilter(strandId);
+                setRevisionTabRequest((prev) => ({ tab: 'notes', nonce: prev.nonce + 1 }));
+                onChangePage('notes');
+              }}
+            />
+          )}
+        </div>
       )}
 
       {/* PAGE 2: PRACTICE GAMES */}
@@ -1069,6 +1116,9 @@ export function ParentPortalView({
                   onClick={() => {
                     setPriorityFocusEnabled(true);
                     setSelectedStrandFilter(isSelected ? 'all' : strandId);
+                    if (!isSelected && gradeLevel === 'grade1' && activePage === 'worksheets') {
+                      setGrade1WorksheetMode('topics');
+                    }
                   }}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     isSelected
