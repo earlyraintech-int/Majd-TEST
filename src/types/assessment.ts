@@ -201,6 +201,8 @@ export interface TeacherPortalCodeRecord {
   updatedAtIso: string;
 }
 
+export type SupervisorActivityType = 'visit' | 'usage' | 'class' | 'analytics' | 'revision' | 'refresh';
+
 export interface SupervisorCodeRecord {
   code: string;
   ownerUid: string;
@@ -208,7 +210,25 @@ export interface SupervisorCodeRecord {
   active: boolean;
   lastSyncedAt: string;
   totalStudentsSynced: number;
+  portalVisits: number;
+  usageViews: number;
+  classOverviewViews: number;
+  weaknessAnalyticsViews: number;
+  revisionGuideViews: number;
+  lastAccessedAt: string;
+  lastActivityLabel: string;
+  lastGradeViewed: GradeLevel | '';
   updatedAtIso: string;
+}
+
+export interface SupervisorActivityLogItem {
+  id: string;
+  code: string;
+  ownerUid: string;
+  activityType: SupervisorActivityType;
+  summary: string;
+  gradeLevel: GradeLevel | '';
+  createdAtIso: string;
 }
 
 export interface SupervisorStudentSnapshotEntry {

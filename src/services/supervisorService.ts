@@ -1,10 +1,14 @@
 import {
   Timestamp,
+  addDoc,
   collection,
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -16,6 +20,8 @@ import {
   AssessmentAttempt,
   GradeLevel,
   StudentRecord,
+  SupervisorActivityLogItem,
+  SupervisorActivityType,
   SupervisorCodeRecord,
   SupervisorStudentSnapshotEntry,
 } from '../types/assessment';
@@ -278,6 +284,21 @@ function reconstructStudentFromSnapshotEntry(raw: unknown): {
 
 let lastSupervisorSyncSignature = '';
 let supervisorSyncLock: Promise<void> = Promise.resolve();
+let supervisorUsageLock: Promise<void> = Promise.resolve();
+
+function sanitizeOptionalGradeLevel(value: unknown): GradeLevel | '' {
+  if (
+    value === 'grade1' ||
+    value === 'grade2' ||
+    value === 'grade3' ||
+    value === 'grade4' ||
+    value === 'grade5' ||
+    value === 'grade6'
+  ) {
+    return value;
+  }
+  return '';
+}
 
 export function subscribeSupervisorPortalCode(
   uid: string,
@@ -311,6 +332,14 @@ export function subscribeSupervisorPortalCode(
           active: data.active === true,
           lastSyncedAt: typeof data.lastSyncedAt === 'string' ? data.lastSyncedAt : '',
           totalStudentsSynced: clampCount(data.totalStudentsSynced, 5000),
+          portalVisits: clampCount(data.portalVisits),
+          usageViews: clampCount(data.usageViews),
+          classOverviewViews: clampCount(data.classOverviewViews),
+          weaknessAnalyticsViews: clampCount(data.weaknessAnalyticsViews),
+          revisionGuideViews: clampCount(data.revisionGuideViews),
+          lastAccessedAt: typeof data.lastAccessedAt === 'string' ? data.lastAccessedAt : '',
+          lastActivityLabel: typeof data.lastActivityLabel === 'string' ? data.lastActivityLabel : '',
+          lastGradeViewed: sanitizeOptionalGradeLevel(data.lastGradeViewed),
           updatedAtIso,
         };
       });
@@ -328,6 +357,131 @@ export function subscribeSupervisorPortalCode(
       }
     },
   );
+}
+
+export function subscribeSupervisorActivityLogs(
+  code: string,
+  onUpdate: (logs: SupervisorActivityLogItem[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  if (!isUserAdmin(auth.currentUser?.email, auth.currentUser?.emailVerified) || !isValidStudentCodeFormat(code)) {
+    onUpdate([]);
+    return () => {};
+  }
+
+  const normalized = normalizeStudentCode(code);
+  const logsQuery = query(
+    collection(db, 'supervisorCodes', normalized, 'activityLogs'),
+    orderBy('createdAt', 'desc'),
+    limit(20),
+  );
+
+  return onSnapshot(
+    logsQuery,
+    (snapshot) => {
+      const items: SupervisorActivityLogItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const createdAtIso =
+          data.createdAt instanceof Timestamp ? data.createdAt.toDate().toISOString() : '';
+        const rawType = typeof data.activityType === 'string' ? data.activityType : 'visit';
+        const activityType: SupervisorActivityType =
+          rawType === 'usage' ||
+          rawType === 'class' ||
+          rawType === 'analytics' ||
+          rawType === 'revision' ||
+          rawType === 'refresh'
+            ? rawType
+            : 'visit';
+
+        return {
+          id: d.id,
+          code: typeof data.code === 'string' ? data.code : normalized,
+          ownerUid: typeof data.ownerUid === 'string' ? data.ownerUid : '',
+          activityType,
+          summary: typeof data.summary === 'string' ? data.summary : 'Viewed Supervisor Portal',
+          gradeLevel: sanitizeOptionalGradeLevel(data.gradeLevel),
+          createdAtIso,
+        };
+      });
+      onUpdate(items);
+    },
+    (error) => {
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+      }
+    },
+  );
+}
+
+export async function recordSupervisorUsageEvent(params: {
+  code: string;
+  activityType: SupervisorActivityType;
+  summary: string;
+  gradeLevel?: GradeLevel | '';
+}): Promise<void> {
+  const normalized = normalizeStudentCode(params.code);
+  if (!isValidStudentCodeFormat(normalized)) return;
+
+  const run = async (): Promise<void> => {
+    const codeRef = doc(db, 'supervisorCodes', normalized);
+    const snap = await getDoc(codeRef);
+    if (!snap.exists()) return;
+    const data = snap.data();
+    if (data.active !== true) return;
+    const ownerUid = typeof data.ownerUid === 'string' ? data.ownerUid.trim() : '';
+    if (!ownerUid || ownerUid.length > 128 || !/^[a-zA-Z0-9_\-]+$/.test(ownerUid)) return;
+
+    const nowIso = new Date().toISOString().slice(0, 40);
+    const safeSummary = params.summary.trim().slice(0, 120) || 'Viewed Supervisor Portal';
+    const safeGrade = sanitizeOptionalGradeLevel(params.gradeLevel);
+
+    const updatePayload: Record<string, unknown> = {
+      lastAccessedAt: nowIso,
+      lastActivityLabel: safeSummary,
+      lastGradeViewed: safeGrade,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (params.activityType === 'visit') {
+      updatePayload.portalVisits = clampCount(data.portalVisits, 99999) + 1;
+      updatePayload.usageViews = clampCount(data.usageViews, 99999) + 1;
+    } else if (params.activityType === 'usage') {
+      updatePayload.usageViews = clampCount(data.usageViews, 99999) + 1;
+    } else if (params.activityType === 'class') {
+      updatePayload.classOverviewViews = clampCount(data.classOverviewViews, 99999) + 1;
+    } else if (params.activityType === 'analytics') {
+      updatePayload.weaknessAnalyticsViews = clampCount(data.weaknessAnalyticsViews, 99999) + 1;
+    } else if (params.activityType === 'revision') {
+      updatePayload.revisionGuideViews = clampCount(data.revisionGuideViews, 99999) + 1;
+    }
+
+    await Promise.all([
+      updateDoc(codeRef, updatePayload),
+      addDoc(collection(db, 'supervisorCodes', normalized, 'activityLogs'), {
+        code: normalized,
+        ownerUid,
+        activityType: params.activityType,
+        summary: safeSummary.length >= 2 ? safeSummary : 'Viewed Supervisor Portal',
+        gradeLevel: safeGrade,
+        createdAt: serverTimestamp(),
+      }),
+    ]);
+  };
+
+  const previous = supervisorUsageLock;
+  let releaseLock!: () => void;
+  supervisorUsageLock = new Promise<void>((resolve) => {
+    releaseLock = resolve;
+  });
+
+  await previous;
+  try {
+    await run();
+  } catch {
+    // Non-fatal usage tracking so supervisor oversight never breaks on transient errors
+  } finally {
+    releaseLock();
+  }
 }
 
 export async function syncSupervisorGradeSnapshots(params: {
@@ -503,9 +657,31 @@ export async function createOrUpdateSupervisorCode(params: {
   const codePath = `supervisorCodes/${nextCode}`;
   const nowIso = new Date().toISOString().slice(0, 40);
 
+  let preservedStats = {
+    portalVisits: 0,
+    usageViews: 0,
+    classOverviewViews: 0,
+    weaknessAnalyticsViews: 0,
+    revisionGuideViews: 0,
+    lastAccessedAt: '',
+    lastActivityLabel: '',
+    lastGradeViewed: '' as GradeLevel | '',
+  };
+
   try {
     const existingSelfSnap = currentCode === nextCode ? await getDoc(codeRef) : null;
     if (existingSelfSnap && existingSelfSnap.exists()) {
+      const existingData = existingSelfSnap.data();
+      preservedStats = {
+        portalVisits: clampCount(existingData.portalVisits),
+        usageViews: clampCount(existingData.usageViews),
+        classOverviewViews: clampCount(existingData.classOverviewViews),
+        weaknessAnalyticsViews: clampCount(existingData.weaknessAnalyticsViews),
+        revisionGuideViews: clampCount(existingData.revisionGuideViews),
+        lastAccessedAt: typeof existingData.lastAccessedAt === 'string' ? existingData.lastAccessedAt : '',
+        lastActivityLabel: typeof existingData.lastActivityLabel === 'string' ? existingData.lastActivityLabel : '',
+        lastGradeViewed: sanitizeOptionalGradeLevel(existingData.lastGradeViewed),
+      };
       await updateDoc(codeRef, {
         supervisorName: safeName,
         active: true,
@@ -519,6 +695,14 @@ export async function createOrUpdateSupervisorCode(params: {
         active: true,
         lastSyncedAt: '',
         totalStudentsSynced: 0,
+        portalVisits: 0,
+        usageViews: 0,
+        classOverviewViews: 0,
+        weaknessAnalyticsViews: 0,
+        revisionGuideViews: 0,
+        lastAccessedAt: '',
+        lastActivityLabel: '',
+        lastGradeViewed: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -537,12 +721,14 @@ export async function createOrUpdateSupervisorCode(params: {
 
   if (currentCode && currentCode !== nextCode && isValidStudentCodeFormat(currentCode)) {
     try {
-      await Promise.all(
-        SUPERVISOR_GRADES.map((g) => deleteDoc(doc(db, 'supervisorCodes', currentCode, 'grades', g))),
-      );
+      const logsSnap = await getDocs(collection(db, 'supervisorCodes', currentCode, 'activityLogs'));
+      await Promise.all([
+        ...SUPERVISOR_GRADES.map((g) => deleteDoc(doc(db, 'supervisorCodes', currentCode, 'grades', g))),
+        ...logsSnap.docs.map((logDoc) => deleteDoc(logDoc.ref)),
+      ]);
       await deleteDoc(doc(db, 'supervisorCodes', currentCode));
     } catch {
-      // Best-effort cleanup of old supervisor code and grade snapshots
+      // Best-effort cleanup of old supervisor code, snapshots, and logs
     }
   }
 
@@ -553,6 +739,7 @@ export async function createOrUpdateSupervisorCode(params: {
     active: true,
     lastSyncedAt: syncResult.syncedAt || nowIso,
     totalStudentsSynced: syncResult.totalStudentsSynced,
+    ...preservedStats,
     updatedAtIso: new Date().toISOString(),
   };
 }

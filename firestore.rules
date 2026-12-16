@@ -386,6 +386,14 @@ service cloud.firestore {
           'active',
           'lastSyncedAt',
           'totalStudentsSynced',
+          'portalVisits',
+          'usageViews',
+          'classOverviewViews',
+          'weaknessAnalyticsViews',
+          'revisionGuideViews',
+          'lastAccessedAt',
+          'lastActivityLabel',
+          'lastGradeViewed',
           'createdAt',
           'updatedAt'
         ])
@@ -395,8 +403,43 @@ service cloud.firestore {
         && data.active is bool
         && data.lastSyncedAt is string && data.lastSyncedAt.size() <= 40
         && data.totalStudentsSynced is int && data.totalStudentsSynced >= 0 && data.totalStudentsSynced <= 5000
+        && (!('portalVisits' in data) || (data.portalVisits is int && data.portalVisits >= 0 && data.portalVisits <= 100000))
+        && (!('usageViews' in data) || (data.usageViews is int && data.usageViews >= 0 && data.usageViews <= 100000))
+        && (!('classOverviewViews' in data) || (data.classOverviewViews is int && data.classOverviewViews >= 0 && data.classOverviewViews <= 100000))
+        && (!('weaknessAnalyticsViews' in data) || (data.weaknessAnalyticsViews is int && data.weaknessAnalyticsViews >= 0 && data.weaknessAnalyticsViews <= 100000))
+        && (!('revisionGuideViews' in data) || (data.revisionGuideViews is int && data.revisionGuideViews >= 0 && data.revisionGuideViews <= 100000))
+        && (!('lastAccessedAt' in data) || (data.lastAccessedAt is string && data.lastAccessedAt.size() <= 40))
+        && (!('lastActivityLabel' in data) || (data.lastActivityLabel is string && data.lastActivityLabel.size() <= 120))
+        && (!('lastGradeViewed' in data) || (data.lastGradeViewed is string && data.lastGradeViewed.size() <= 6 && data.lastGradeViewed in ['', 'grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidSupervisorActivityLog(data, code) {
+      return data.keys().hasAll([
+          'code',
+          'ownerUid',
+          'activityType',
+          'summary',
+          'gradeLevel',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'ownerUid',
+          'activityType',
+          'summary',
+          'gradeLevel',
+          'createdAt'
+        ])
+        && isValidStudentCode(data.code) && data.code == code
+        && isValidId(data.ownerUid)
+        && data.activityType is string && data.activityType.size() >= 5 && data.activityType.size() <= 9
+        && data.activityType in ['visit', 'usage', 'class', 'analytics', 'revision', 'refresh']
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 120
+        && data.gradeLevel is string && data.gradeLevel.size() <= 6
+        && data.gradeLevel in ['', 'grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+        && data.createdAt is timestamp;
     }
 
     function isValidSupervisorStudentEntry(entry) {
@@ -786,12 +829,53 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow update: if isValidStudentCode(code)
-        && isAdmin()
         && isValidSupervisorCodeDoc(incoming(), code)
         && incoming().code == existing().code
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().active == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'portalVisits',
+              'usageViews',
+              'classOverviewViews',
+              'weaknessAnalyticsViews',
+              'revisionGuideViews',
+              'lastAccessedAt',
+              'lastActivityLabel',
+              'lastGradeViewed',
+              'updatedAt'
+            ]) &&
+            (
+              !('portalVisits' in incoming()) ||
+              (!('portalVisits' in existing()) && incoming().portalVisits <= 1) ||
+              ('portalVisits' in existing() && incoming().portalVisits >= existing().portalVisits && incoming().portalVisits <= existing().portalVisits + 1)
+            ) &&
+            (
+              !('usageViews' in incoming()) ||
+              (!('usageViews' in existing()) && incoming().usageViews <= 1) ||
+              ('usageViews' in existing() && incoming().usageViews >= existing().usageViews && incoming().usageViews <= existing().usageViews + 1)
+            ) &&
+            (
+              !('classOverviewViews' in incoming()) ||
+              (!('classOverviewViews' in existing()) && incoming().classOverviewViews <= 1) ||
+              ('classOverviewViews' in existing() && incoming().classOverviewViews >= existing().classOverviewViews && incoming().classOverviewViews <= existing().classOverviewViews + 1)
+            ) &&
+            (
+              !('weaknessAnalyticsViews' in incoming()) ||
+              (!('weaknessAnalyticsViews' in existing()) && incoming().weaknessAnalyticsViews <= 1) ||
+              ('weaknessAnalyticsViews' in existing() && incoming().weaknessAnalyticsViews >= existing().weaknessAnalyticsViews && incoming().weaknessAnalyticsViews <= existing().weaknessAnalyticsViews + 1)
+            ) &&
+            (
+              !('revisionGuideViews' in incoming()) ||
+              (!('revisionGuideViews' in existing()) && incoming().revisionGuideViews <= 1) ||
+              ('revisionGuideViews' in existing() && incoming().revisionGuideViews >= existing().revisionGuideViews && incoming().revisionGuideViews <= existing().revisionGuideViews + 1)
+            )
+          )
+        );
 
       allow delete: if isValidStudentCode(code)
         && isAdmin();
@@ -829,6 +913,28 @@ service cloud.firestore {
 
         allow delete: if isValidStudentCode(code)
           && gradeId in ['grade1', 'grade2', 'grade3', 'grade4', 'grade5', 'grade6']
+          && isAdmin();
+      }
+
+      match /activityLogs/{logId} {
+        allow get: if isValidStudentCode(code)
+          && isValidId(logId)
+          && isAdmin();
+
+        allow list: if isAdmin();
+
+        allow create: if isValidStudentCode(code)
+          && isValidId(logId)
+          && isValidSupervisorActivityLog(incoming(), code)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/supervisorCodes/$(code))
+          && get(/databases/$(database)/documents/supervisorCodes/$(code)).data.active == true
+          && incoming().ownerUid == get(/databases/$(database)/documents/supervisorCodes/$(code)).data.ownerUid;
+
+        allow update: if false;
+
+        allow delete: if isValidStudentCode(code)
+          && isValidId(logId)
           && isAdmin();
       }
     }

@@ -27,6 +27,7 @@ import {
   PortalControlActivityId,
   StrandId,
   StudentRecord,
+  SupervisorActivityLogItem,
   SupervisorCodeRecord,
   TeacherPortalCodeRecord,
 } from '../types/assessment';
@@ -64,6 +65,7 @@ interface ClassOverviewViewProps {
   onToggleTeacherCodeActive?: (active: boolean) => Promise<void>;
   onOpenLearnerPortal?: () => void;
   supervisorCodeRecord?: SupervisorCodeRecord | null;
+  supervisorActivityLogs?: SupervisorActivityLogItem[];
   onSaveSupervisorCode?: (requestedCode?: string) => Promise<void>;
   onToggleSupervisorCodeActive?: (active: boolean) => Promise<void>;
   onSyncSupervisorSnapshots?: () => Promise<void>;
@@ -130,6 +132,7 @@ export function ClassOverviewView({
   onToggleTeacherCodeActive,
   onOpenLearnerPortal,
   supervisorCodeRecord = null,
+  supervisorActivityLogs = [],
   onSaveSupervisorCode,
   onToggleSupervisorCodeActive,
   onSyncSupervisorSnapshots,
@@ -619,6 +622,7 @@ export function ClassOverviewView({
       {!supervisorMode && onSaveSupervisorCode && onOpenSupervisorPortal && (
         <SupervisorPortalCodeCard
           supervisorCodeRecord={supervisorCodeRecord}
+          supervisorActivityLogs={supervisorActivityLogs}
           onSaveCode={onSaveSupervisorCode}
           onToggleActive={onToggleSupervisorCodeActive}
           onSyncSnapshots={onSyncSupervisorSnapshots}

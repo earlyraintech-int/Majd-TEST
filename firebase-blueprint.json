@@ -539,6 +539,45 @@
           "type": "integer",
           "description": "Total number of students included across the synced grade snapshots."
         },
+        "portalVisits": {
+          "type": "integer",
+          "description": "Total supervisor portal sign-ins using this access code."
+        },
+        "usageViews": {
+          "type": "integer",
+          "description": "Total supervisor views of Usage Analytics."
+        },
+        "classOverviewViews": {
+          "type": "integer",
+          "description": "Total supervisor views of Class Overview."
+        },
+        "weaknessAnalyticsViews": {
+          "type": "integer",
+          "description": "Total supervisor views of Weakness Analytics."
+        },
+        "revisionGuideViews": {
+          "type": "integer",
+          "description": "Total supervisor views of Revision Guide."
+        },
+        "lastAccessedAt": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "ISO timestamp of the most recent supervisor activity."
+        },
+        "lastActivityLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Short summary of the latest supervisor portal action."
+        },
+        "lastGradeViewed": {
+          "type": "string",
+          "enum": ["", "grade1", "grade2", "grade3", "grade4", "grade5", "grade6"],
+          "minLength": 0,
+          "maxLength": 6,
+          "description": "Last grade level inspected by the supervisor."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -551,6 +590,53 @@
         }
       },
       "required": ["code", "ownerUid", "supervisorName", "active", "lastSyncedAt", "totalStudentsSynced", "createdAt", "updatedAt"]
+    },
+    "SupervisorActivityLog": {
+      "title": "SupervisorActivityLog",
+      "description": "Append-only supervisor portal activity event logged under a supervisor access code for teacher oversight.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Parent supervisor access code."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning administrator."
+        },
+        "activityType": {
+          "type": "string",
+          "enum": ["visit", "usage", "class", "analytics", "revision", "refresh"],
+          "minLength": 5,
+          "maxLength": 9,
+          "description": "Category of supervisor portal usage."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Human-readable supervisor action summary."
+        },
+        "gradeLevel": {
+          "type": "string",
+          "enum": ["", "grade1", "grade2", "grade3", "grade4", "grade5", "grade6"],
+          "minLength": 0,
+          "maxLength": 6,
+          "description": "Grade level viewed during this action, or empty string for school-wide views."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the supervisor event."
+        }
+      },
+      "required": ["code", "ownerUid", "activityType", "summary", "gradeLevel", "createdAt"]
     },
     "SupervisorGradeSnapshot": {
       "title": "SupervisorGradeSnapshot",
@@ -631,6 +717,10 @@
     "/supervisorCodes/{code}/grades/{gradeId}": {
       "schema": { "$ref": "#/entities/SupervisorGradeSnapshot" },
       "description": "Code-gated per-grade read-only snapshots of student usage and assessment analytics."
+    },
+    "/supervisorCodes/{code}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SupervisorActivityLog" },
+      "description": "Append-only supervisor portal usage events reported to the teacher portal."
     },
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRoleDoc" },

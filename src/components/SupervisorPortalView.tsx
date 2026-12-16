@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Eye, KeyRound, LogOut, RefreshCw } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
 import { normalizeStudentCode } from '../services/studentCodeService';
@@ -6,9 +6,10 @@ import {
   SupervisorSession,
   clearSavedSupervisorSession,
   getSavedSupervisorSession,
+  recordSupervisorUsageEvent,
   verifyAndLoadSupervisorPortal,
 } from '../services/supervisorService';
-import { GradeLevel, StrandId, StudentRecord } from '../types/assessment';
+import { GradeLevel, StrandId, StudentRecord, SupervisorActivityType } from '../types/assessment';
 import { getStudentGradeLevel } from '../utils/analytics';
 import { ClassOverviewView } from './ClassOverviewView';
 import { RevisionGuideView } from './RevisionGuideView';
@@ -49,19 +50,47 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
   const [activeStudentId, setActiveStudentId] = useState('');
   const [revisionFilter, setRevisionFilter] = useState<StrandId | 'all' | 'weak_only'>('all');
 
-  const loadWithCode = useCallback(async (rawCode: string, isInitialRestore = false) => {
-    const bundle = await verifyAndLoadSupervisorPortal(rawCode);
-    setSession(bundle.session);
-    setStudents(bundle.students);
-    setActiveStudentId((prev) => {
-      if (prev && bundle.students.some((s) => s.id === prev)) return prev;
-      const firstInGrade = bundle.students.find((s) => getStudentGradeLevel(s) === 'grade1');
-      return firstInGrade?.id ?? bundle.students[0]?.id ?? '';
-    });
-    if (!isInitialRestore) {
-      setError('');
-    }
-  }, []);
+  const trackedVisitSessionRef = useRef('');
+  const trackedViewKeyRef = useRef('');
+
+  const trackSupervisorAction = useCallback(
+    (code: string, activityType: SupervisorActivityType, summary: string, gradeLevel: GradeLevel | '' = '') => {
+      void recordSupervisorUsageEvent({
+        code,
+        activityType,
+        summary,
+        gradeLevel,
+      });
+    },
+    [],
+  );
+
+  const loadWithCode = useCallback(
+    async (rawCode: string, isInitialRestore = false) => {
+      const bundle = await verifyAndLoadSupervisorPortal(rawCode);
+      setSession(bundle.session);
+      setStudents(bundle.students);
+      setActiveStudentId((prev) => {
+        if (prev && bundle.students.some((s) => s.id === prev)) return prev;
+        const firstInGrade = bundle.students.find((s) => getStudentGradeLevel(s) === 'grade1');
+        return firstInGrade?.id ?? bundle.students[0]?.id ?? '';
+      });
+      if (!isInitialRestore) {
+        setError('');
+      }
+      if (trackedVisitSessionRef.current !== bundle.session.code) {
+        trackedVisitSessionRef.current = bundle.session.code;
+        trackedViewKeyRef.current = `usage:all`;
+        trackSupervisorAction(
+          bundle.session.code,
+          'visit',
+          'Entered Supervisor Portal (Usage Analytics)',
+          '',
+        );
+      }
+    },
+    [trackSupervisorAction],
+  );
 
   useEffect(() => {
     let active = true;
@@ -109,6 +138,7 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
     setSubmitting(true);
     setError('');
     try {
+      trackedVisitSessionRef.current = '';
       await loadWithCode(codeInput);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to verify supervisor code.');
@@ -123,6 +153,12 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
     setError('');
     try {
       await loadWithCode(session.code);
+      trackSupervisorAction(
+        session.code,
+        'refresh',
+        'Refreshed Supervisor Portal snapshot',
+        activeTab === 'usage' ? '' : activeGrade,
+      );
     } catch (err) {
       clearSavedSupervisorSession();
       setSession(null);
@@ -135,10 +171,30 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
 
   const handleExitSupervisorCode = () => {
     clearSavedSupervisorSession();
+    trackedVisitSessionRef.current = '';
+    trackedViewKeyRef.current = '';
     setSession(null);
     setStudents([]);
     setCodeInput('');
     setError('');
+  };
+
+  const handleSelectTab = (nextTab: SupervisorTab) => {
+    setActiveTab(nextTab);
+    if (!session) return;
+    const gradeScope: GradeLevel | '' = nextTab === 'usage' ? '' : activeGrade;
+    const viewKey = `${nextTab}:${gradeScope || 'all'}`;
+    if (trackedViewKeyRef.current === viewKey) return;
+    trackedViewKeyRef.current = viewKey;
+
+    const gradeLabel = gradeScope ? getGradeConfig(gradeScope).label : 'All Grades';
+    const labelByTab: Record<SupervisorTab, string> = {
+      usage: 'Viewed School Usage Analytics',
+      class: `Viewed Class Overview (${gradeLabel})`,
+      analytics: `Viewed Weakness Analytics (${gradeLabel})`,
+      revision: `Viewed Revision Guide (${gradeLabel})`,
+    };
+    trackSupervisorAction(session.code, nextTab, labelByTab[nextTab], gradeScope);
   };
 
   const handleChangeGrade = (nextGrade: GradeLevel) => {
@@ -146,6 +202,19 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
     setRevisionFilter('all');
     const nextList = students.filter((s) => getStudentGradeLevel(s) === nextGrade);
     setActiveStudentId(nextList[0]?.id ?? '');
+
+    if (!session || activeTab === 'usage') return;
+    const viewKey = `${activeTab}:${nextGrade}`;
+    if (trackedViewKeyRef.current === viewKey) return;
+    trackedViewKeyRef.current = viewKey;
+
+    const gradeLabel = getGradeConfig(nextGrade).label;
+    const labelByTab: Record<Exclude<SupervisorTab, 'usage'>, string> = {
+      class: `Viewed Class Overview (${gradeLabel})`,
+      analytics: `Viewed Weakness Analytics (${gradeLabel})`,
+      revision: `Viewed Revision Guide (${gradeLabel})`,
+    };
+    trackSupervisorAction(session.code, activeTab, labelByTab[activeTab], nextGrade);
   };
 
   const gradeStudents = students.filter((s) => getStudentGradeLevel(s) === activeGrade);
@@ -259,7 +328,7 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => setActiveTab('usage')}
+              onClick={() => handleSelectTab('usage')}
               className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0"
             >
               <img
@@ -304,7 +373,7 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
           <nav className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-1.5 px-4 py-2 text-xs sm:text-sm font-medium sm:px-6">
             <button
               type="button"
-              onClick={() => setActiveTab('usage')}
+              onClick={() => handleSelectTab('usage')}
               className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'usage'
                   ? 'border-[#059669] text-[#047857] font-semibold'
@@ -315,7 +384,7 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('class')}
+              onClick={() => handleSelectTab('class')}
               className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'class'
                   ? 'border-[#059669] text-[#047857] font-semibold'
@@ -326,7 +395,7 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('analytics')}
+              onClick={() => handleSelectTab('analytics')}
               className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'analytics'
                   ? 'border-[#059669] text-[#047857] font-semibold'
@@ -337,7 +406,7 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('revision')}
+              onClick={() => handleSelectTab('revision')}
               className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'revision'
                   ? 'border-[#059669] text-[#047857] font-semibold'
@@ -363,6 +432,18 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
             onInspectStudent={(studentId) => {
               setActiveStudentId(studentId);
               setActiveTab('analytics');
+              if (session) {
+                const target = gradeStudents.find((s) => s.id === studentId);
+                trackedViewKeyRef.current = `analytics:${activeGrade}:${studentId}`;
+                trackSupervisorAction(
+                  session.code,
+                  'analytics',
+                  target
+                    ? `Inspected ${target.name} (${activeGradeConfig.label})`
+                    : `Viewed Weakness Analytics (${activeGradeConfig.label})`,
+                  activeGrade,
+                );
+              }
             }}
             supervisorMode
           />
@@ -374,7 +455,22 @@ export function SupervisorPortalView({ onNavigateParentHome }: SupervisorPortalV
             onChangeGradeLevel={handleChangeGrade}
             students={gradeStudents}
             activeStudentId={activeStudent?.id ?? ''}
-            onSelectStudent={setActiveStudentId}
+            onSelectStudent={(studentId) => {
+              setActiveStudentId(studentId);
+              if (session) {
+                const target = gradeStudents.find((s) => s.id === studentId);
+                const key = `analytics:${activeGrade}:${studentId}`;
+                if (trackedViewKeyRef.current !== key && target) {
+                  trackedViewKeyRef.current = key;
+                  trackSupervisorAction(
+                    session.code,
+                    'analytics',
+                    `Inspected ${target.name} (${activeGradeConfig.label})`,
+                    activeGrade,
+                  );
+                }
+              }
+            }}
             supervisorMode
           />
         )}

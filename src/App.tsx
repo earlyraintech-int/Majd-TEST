@@ -10,6 +10,7 @@ import { StudentInviteNotesView } from './components/StudentInviteNotesView';
 import { StudentStarsView } from './components/StudentStarsView';
 import { StudentUsageAnalyticsView } from './components/StudentUsageAnalyticsView';
 import { SupervisorPortalView } from './components/SupervisorPortalView';
+import { TeacherExamWorksheetView } from './components/TeacherExamWorksheetView';
 import { WeaknessAnalyticsView } from './components/WeaknessAnalyticsView';
 import { SpeechProvider, useSpeech } from './context/SpeechContext';
 import { getGradeConfig } from './data/grades';
@@ -45,6 +46,7 @@ import {
 } from './services/studentCodeService';
 import {
   createOrUpdateSupervisorCode,
+  subscribeSupervisorActivityLogs,
   subscribeSupervisorPortalCode,
   syncSupervisorGradeSnapshots,
   toggleSupervisorCodeActive,
@@ -56,12 +58,13 @@ import {
   PortalControlActivityId,
   StrandId,
   StudentRecord,
+  SupervisorActivityLogItem,
   SupervisorCodeRecord,
   TeacherPortalCodeRecord,
 } from './types/assessment';
 import { getStudentGradeLevel } from './utils/analytics';
 
-type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class' | 'stars' | 'usage' | 'invite_notes';
+type ActiveRoute = 'assessment' | 'analytics' | 'revision' | 'class' | 'stars' | 'usage' | 'invite_notes' | 'worksheet';
 
 function isTeacherRouteFromLocation(): boolean {
   if (typeof window === 'undefined') return false;
@@ -97,6 +100,7 @@ function AppShell() {
   const [seedingSample, setSeedingSample] = useState(false);
   const [teacherPortalCode, setTeacherPortalCode] = useState<TeacherPortalCodeRecord | null>(null);
   const [supervisorPortalCode, setSupervisorPortalCode] = useState<SupervisorCodeRecord | null>(null);
+  const [supervisorActivityLogs, setSupervisorActivityLogs] = useState<SupervisorActivityLogItem[]>([]);
 
   const [activeGrade, setActiveGrade] = useState<GradeLevel>('grade1');
   const [activeStudentId, setActiveStudentId] = useState<string>('');
@@ -152,6 +156,7 @@ function AppShell() {
         setActiveStudentId('');
         setTeacherPortalCode(null);
         setSupervisorPortalCode(null);
+        setSupervisorActivityLogs([]);
         setIsKioskMode(false);
         setTeacherPin('');
       }
@@ -199,6 +204,16 @@ function AppShell() {
       setSupervisorPortalCode(record);
     });
   }, [authReady, user, adminMode]);
+
+  useEffect(() => {
+    if (!authReady || !user || !adminMode || !supervisorPortalCode?.code) {
+      setSupervisorActivityLogs([]);
+      return;
+    }
+    return subscribeSupervisorActivityLogs(supervisorPortalCode.code, (logs) => {
+      setSupervisorActivityLogs(logs);
+    });
+  }, [authReady, user, adminMode, supervisorPortalCode?.code]);
 
   useEffect(() => {
     if (!authReady || !user || !adminMode || !supervisorPortalCode?.active || loadingData) return;
@@ -933,6 +948,17 @@ function AppShell() {
               >
                 Student Notes
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('worksheet')}
+                className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  activeRoute === 'worksheet'
+                    ? 'border-[#1E3A6D] text-[#1E3A6D] font-semibold'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Worksheets
+              </button>
             </nav>
           </div>
         )}
@@ -1030,6 +1056,7 @@ function AppShell() {
               activeRoute !== 'invite_notes' &&
               activeRoute !== 'stars' &&
               activeRoute !== 'usage' &&
+              activeRoute !== 'worksheet' &&
               gradeStudents.length === 0 &&
               activeGradeConfig.sampleStudents.length > 0 && (
               <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-4">
@@ -1126,6 +1153,7 @@ function AppShell() {
                 onToggleTeacherCodeActive={handleToggleTeacherPortalCodeActive}
                 onOpenLearnerPortal={navigateToParentHome}
                 supervisorCodeRecord={supervisorPortalCode}
+                supervisorActivityLogs={supervisorActivityLogs}
                 onSaveSupervisorCode={handleSaveSupervisorCode}
                 onToggleSupervisorCodeActive={handleToggleSupervisorCodeActive}
                 onSyncSupervisorSnapshots={handleSyncSupervisorSnapshots}
@@ -1148,6 +1176,8 @@ function AppShell() {
             {!isKioskMode && activeRoute === 'usage' && (
               <StudentUsageAnalyticsView
                 students={students}
+                supervisorCodeRecord={supervisorPortalCode}
+                supervisorActivityLogs={supervisorActivityLogs}
                 onInspectStudent={(studentId, studentGrade) => {
                   setActiveGrade(studentGrade);
                   setActiveStudentId(studentId);
@@ -1161,6 +1191,13 @@ function AppShell() {
                 gradeLevel={activeGrade}
                 onChangeGradeLevel={handleChangeGrade}
                 students={gradeStudents}
+              />
+            )}
+
+            {!isKioskMode && activeRoute === 'worksheet' && (
+              <TeacherExamWorksheetView
+                gradeLevel={activeGrade}
+                onChangeGradeLevel={handleChangeGrade}
               />
             )}
           </>

@@ -4,7 +4,9 @@ import {
   ArrowUpRight,
   BarChart3,
   BookOpen,
+  Clock,
   Download,
+  Eye,
   FileText,
   Gamepad2,
   Layers,
@@ -14,13 +16,21 @@ import {
   Users,
 } from 'lucide-react';
 import { getGradeConfig } from '../data/grades';
-import { GradeLevel, StudentRecord } from '../types/assessment';
+import {
+  GradeLevel,
+  StudentRecord,
+  SupervisorActivityLogItem,
+  SupervisorActivityType,
+  SupervisorCodeRecord,
+} from '../types/assessment';
 import { getStudentGradeLevel } from '../utils/analytics';
 
 interface StudentUsageAnalyticsViewProps {
   students: StudentRecord[];
   onInspectStudent?: (studentId: string, gradeLevel: GradeLevel) => void;
   supervisorMode?: boolean;
+  supervisorCodeRecord?: SupervisorCodeRecord | null;
+  supervisorActivityLogs?: SupervisorActivityLogItem[];
 }
 
 type GradeFilter = 'all' | GradeLevel;
@@ -138,10 +148,33 @@ function StatusBadge({ tier }: { tier: EngagementTier }) {
   );
 }
 
+const SUPERVISOR_ACTIVITY_LABELS: Record<SupervisorActivityType, string> = {
+  visit: 'Sign-In',
+  usage: 'Usage Analytics',
+  class: 'Class Overview',
+  analytics: 'Weakness Analytics',
+  revision: 'Revision Guide',
+  refresh: 'Refresh',
+};
+
+function formatDateTime(iso?: string): string {
+  if (!iso) return '—';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  return parsed.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function StudentUsageAnalyticsView({
   students,
   onInspectStudent,
   supervisorMode = false,
+  supervisorCodeRecord = null,
+  supervisorActivityLogs = [],
 }: StudentUsageAnalyticsViewProps) {
   const showStudentLinks = Boolean(onInspectStudent) && !supervisorMode;
   const showCodeColumn = !supervisorMode;
@@ -948,6 +981,118 @@ export function StudentUsageAnalyticsView({
           </table>
         </div>
       </div>
+
+      {/* Supervisor Oversight Usage Report (Teacher View Only) */}
+      {!supervisorMode && supervisorCodeRecord && (
+        <div className="print-break-inside-avoid rounded-xl border border-emerald-200 bg-white p-6 space-y-4 print:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-[#059669]">
+                <Eye className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">Supervisor Portal Usage</h2>
+                <p className="text-xs text-slate-500">
+                  Access code{' '}
+                  <span className="font-mono-tabular font-bold text-[#1E3A6D]">{supervisorCodeRecord.code}</span> ·{' '}
+                  {supervisorCodeRecord.active ? 'Active' : 'Paused'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-slate-600">
+              <Clock className="h-3.5 w-3.5 text-slate-400" />
+              <span>
+                Last visited:{' '}
+                <strong className="text-slate-800">
+                  {supervisorCodeRecord.lastAccessedAt
+                    ? formatDateTime(supervisorCodeRecord.lastAccessedAt)
+                    : 'No visits yet'}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Portal Sessions</div>
+              <div className="mt-0.5 font-mono-tabular text-xl font-bold text-[#1E3A6D]">
+                {supervisorCodeRecord.portalVisits}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Total Section Views</div>
+              <div className="mt-0.5 font-mono-tabular text-xl font-bold text-slate-900">
+                {supervisorCodeRecord.usageViews +
+                  supervisorCodeRecord.classOverviewViews +
+                  supervisorCodeRecord.weaknessAnalyticsViews +
+                  supervisorCodeRecord.revisionGuideViews}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Usage Analytics</div>
+              <div className="mt-0.5 font-mono-tabular text-xl font-bold text-[#059669]">
+                {supervisorCodeRecord.usageViews}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Class Overview</div>
+              <div className="mt-0.5 font-mono-tabular text-xl font-bold text-slate-900">
+                {supervisorCodeRecord.classOverviewViews}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Weakness Analytics</div>
+              <div className="mt-0.5 font-mono-tabular text-xl font-bold text-slate-900">
+                {supervisorCodeRecord.weaknessAnalyticsViews}
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-slate-500">Revision Guide</div>
+              <div className="mt-0.5 font-mono-tabular text-xl font-bold text-slate-900">
+                {supervisorCodeRecord.revisionGuideViews}
+              </div>
+            </div>
+          </div>
+
+          {supervisorActivityLogs.length > 0 && (
+            <div className="overflow-hidden rounded-lg border border-slate-200">
+              <div className="border-b border-slate-200 bg-slate-50 px-3.5 py-2 text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                Recent Supervisor Activity ({supervisorActivityLogs.length})
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      <th className="px-3.5 py-2">Section</th>
+                      <th className="px-3.5 py-2">Activity</th>
+                      <th className="px-3.5 py-2">Grade</th>
+                      <th className="px-3.5 py-2 text-right">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {supervisorActivityLogs.slice(0, 10).map((log) => (
+                      <tr key={log.id}>
+                        <td className="px-3.5 py-2 whitespace-nowrap">
+                          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                            {SUPERVISOR_ACTIVITY_LABELS[log.activityType]}
+                          </span>
+                        </td>
+                        <td className="px-3.5 py-2 font-medium text-slate-800">{log.summary}</td>
+                        <td className="px-3.5 py-2 text-slate-600 whitespace-nowrap">
+                          {log.gradeLevel ? getGradeConfig(log.gradeLevel).label : 'All Grades'}
+                        </td>
+                        <td className="px-3.5 py-2 text-right font-mono-tabular text-slate-500 whitespace-nowrap">
+                          {log.createdAtIso ? formatDateTime(log.createdAtIso) : 'Just now'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

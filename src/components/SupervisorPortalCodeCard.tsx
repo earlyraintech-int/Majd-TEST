@@ -1,24 +1,42 @@
 import { useState } from 'react';
 import {
+  Activity,
   ArrowUpRight,
+  BarChart3,
+  BookOpen,
   Check,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Copy,
   Eye,
   KeyRound,
   PauseCircle,
   PlayCircle,
   RefreshCw,
+  Users,
 } from 'lucide-react';
+import { getGradeConfig } from '../data/grades';
 import { normalizeStudentCode } from '../services/studentCodeService';
-import { SupervisorCodeRecord } from '../types/assessment';
+import { SupervisorActivityLogItem, SupervisorActivityType, SupervisorCodeRecord } from '../types/assessment';
 
 interface SupervisorPortalCodeCardProps {
   supervisorCodeRecord: SupervisorCodeRecord | null;
+  supervisorActivityLogs?: SupervisorActivityLogItem[];
   onSaveCode: (requestedCode?: string) => Promise<void>;
   onToggleActive?: (active: boolean) => Promise<void>;
   onSyncSnapshots?: () => Promise<void>;
   onOpenSupervisorPortal: () => void;
 }
+
+const ACTIVITY_BADGE_LABELS: Record<SupervisorActivityType, string> = {
+  visit: 'Sign-In',
+  usage: 'Usage Analytics',
+  class: 'Class Overview',
+  analytics: 'Weakness Analytics',
+  revision: 'Revision Guide',
+  refresh: 'Refresh',
+};
 
 function formatSyncTime(iso?: string): string {
   if (!iso) return 'Not synced yet';
@@ -34,6 +52,7 @@ function formatSyncTime(iso?: string): string {
 
 export function SupervisorPortalCodeCard({
   supervisorCodeRecord,
+  supervisorActivityLogs = [],
   onSaveCode,
   onToggleActive,
   onSyncSnapshots,
@@ -46,6 +65,7 @@ export function SupervisorPortalCodeCard({
   const [syncing, setSyncing] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [showActivityLog, setShowActivityLog] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -289,9 +309,158 @@ export function SupervisorPortalCodeCard({
                   Cancel
                 </button>
               </div>
-            </form>
-          )}
-        </div>
+              </form>
+            )}
+
+            {/* Supervisor Usage Stats Report */}
+            {(() => {
+              const totalViews =
+                supervisorCodeRecord.usageViews +
+                supervisorCodeRecord.classOverviewViews +
+                supervisorCodeRecord.weaknessAnalyticsViews +
+                supervisorCodeRecord.revisionGuideViews;
+
+              return (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-[#059669]" />
+                      <span className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                        Supervisor Usage Report
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3.5 w-3.5 text-slate-400" />
+                        <span>
+                          Last active:{' '}
+                          <strong className="text-slate-800">
+                            {supervisorCodeRecord.lastAccessedAt
+                              ? formatSyncTime(supervisorCodeRecord.lastAccessedAt)
+                              : 'No supervisor visits yet'}
+                          </strong>
+                        </span>
+                      </span>
+                      {supervisorActivityLogs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowActivityLog((prev) => !prev)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                        >
+                          <span>
+                            {showActivityLog
+                              ? 'Hide Activity Log'
+                              : `Recent Activity (${supervisorActivityLogs.length})`}
+                          </span>
+                          {showActivityLog ? (
+                            <ChevronUp className="h-3 w-3" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <div className="text-[11px] font-medium text-slate-500">Sessions</div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-[#1E3A6D]">
+                        {supervisorCodeRecord.portalVisits}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <div className="text-[11px] font-medium text-slate-500">Total Section Views</div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900">
+                        {totalViews}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <div className="flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        <BarChart3 className="h-3 w-3 text-[#059669]" />
+                        <span>Usage</span>
+                      </div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900">
+                        {supervisorCodeRecord.usageViews}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <div className="flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        <Users className="h-3 w-3 text-[#1E3A6D]" />
+                        <span>Class Overview</span>
+                      </div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900">
+                        {supervisorCodeRecord.classOverviewViews}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <div className="flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        <Activity className="h-3 w-3 text-[#D97706]" />
+                        <span>Weakness</span>
+                      </div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900">
+                        {supervisorCodeRecord.weaknessAnalyticsViews}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <div className="flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        <BookOpen className="h-3 w-3 text-[#4F46E5]" />
+                        <span>Revision Guide</span>
+                      </div>
+                      <div className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900">
+                        {supervisorCodeRecord.revisionGuideViews}
+                      </div>
+                    </div>
+                  </div>
+
+                  {supervisorCodeRecord.lastActivityLabel && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+                      <span>
+                        Latest action:{' '}
+                        <strong className="text-slate-900">{supervisorCodeRecord.lastActivityLabel}</strong>
+                      </span>
+                      {supervisorCodeRecord.lastGradeViewed && (
+                        <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                          {getGradeConfig(supervisorCodeRecord.lastGradeViewed).label}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {showActivityLog && supervisorActivityLogs.length > 0 && (
+                    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+                      <div className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                        Recent Supervisor Activity
+                      </div>
+                      <ul className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
+                        {supervisorActivityLogs.map((log) => (
+                          <li
+                            key={log.id}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 whitespace-nowrap">
+                                {ACTIVITY_BADGE_LABELS[log.activityType]}
+                              </span>
+                              <span className="truncate font-medium text-slate-800">{log.summary}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] text-slate-500 whitespace-nowrap shrink-0">
+                              {log.gradeLevel && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                                  {getGradeConfig(log.gradeLevel).label}
+                                </span>
+                              )}
+                              <span>{log.createdAtIso ? formatSyncTime(log.createdAtIso) : 'Just now'}</span>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-dashed border-emerald-200 bg-emerald-50/40 px-5 py-4">
           <div className="text-xs text-slate-700">
